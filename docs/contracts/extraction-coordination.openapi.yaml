@@ -1,0 +1,827 @@
+openapi: 3.1.1
+info:
+  title: Coordenação interna de extrações Framoryx
+  version: 0.1.0-draft
+  description: Proposta revisável de transporte HTTP entre worker Go e futura contraparte Spring. Não há serviço
+    implementado nem endpoint publicado. Autenticação e autorização são obrigatórias na integração real, mas o mecanismo
+    permanece pendente; a ausência de securitySchemes neste rascunho não autoriza acesso anônimo. IDs permanecem
+    opacos e inteiros devem ser decodificados exatamente em int64/Long. Rotas, schemas e códigos são candidatos
+    a revisão. Verificar identidade e autorização antes de divulgar estado, inclusive em respostas idempotentes;
+    a precedência de idempotência sobre lease não dispensa essa proteção.
+x-contract-status: draft
+x-authentication-status: required-mechanism-pending
+tags:
+- name: coordination
+  description: Operações internas; o serviço é autoridade de estado e relógio.
+paths:
+  /internal/v1/extraction-coordination/acquire:
+    post:
+      operationId: acquireExtractionAttempt
+      tags:
+      - coordination
+      summary: Adquirir tentativa
+      description: Reservar atomicamente ou reconhecer aquisição anterior pelo par (jobId,acquisitionKey). A mesma
+        chave não cria outra tentativa nem estende lease; devolve identidade/parâmetros originais e prazo vigente,
+        considerando renovação concorrente já aceita. Reserva expirada/encerrada sem conclusão aceita retorna attempt_obsolete.
+        Job já concluído retorna o resultado aceito. Chave é específica da chamada lógica de um executor, não da
+        entrega duplicada do broker.
+      parameters:
+      - $ref: '#/components/parameters/TraceParent'
+      - $ref: '#/components/parameters/TraceState'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcquisitionRequest'
+            examples:
+              acquisition:
+                summary: Chave estável na retentativa da mesma chamada lógica.
+                value:
+                  jobId: job-42
+                  acquisitionKey: acquisition-unique-to-this-executor
+      responses:
+        '200':
+          description: Atribuição ativa autorizada ou resultado já aceito; alternativas exclusivas.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            x-correlation-id:
+              $ref: '#/components/headers/CorrelationId'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcquisitionResponse'
+              examples:
+                active:
+                  summary: Referências e instantes ilustrativos; não são defaults de produto.
+                  value:
+                    kind: active
+                    job:
+                      jobId: job-42
+                      attemptId: attempt-3
+                      source:
+                        videoId: video-7
+                        object:
+                          bucket: originais-exemplo
+                          key: videos/video-7/original.mp4
+                          versionId: versao-origem
+                      options:
+                        mode: sampling
+                        segments:
+                        - startNs: 0
+                          endNs: 30000000000
+                        frameIntervalNs: 10000000000
+                        imageFormat: png
+                    destination:
+                      bucket: resultados-exemplo
+                      key: jobs/job-42/attempt-3/frames.zip
+                    leaseExpiresAt: '2026-11-28T12:01:00Z'
+                completed:
+                  value:
+                    kind: completed
+                    result:
+                      jobId: job-42
+                      videoId: video-7
+                      attemptId: attempt-3
+                      archive:
+                        bucket: resultados-exemplo
+                        key: jobs/job-42/attempt-3/frames.zip
+                        versionId: versao-zip
+                      frameCount: 3
+                      archiveSizeBytes: 120000
+                      processingDurationNs: 2000000000
+                    completedAt: '2026-11-28T12:00:30Z'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /internal/v1/extraction-coordination/lookup:
+    post:
+      operationId: lookupExtractionExecution
+      tags:
+      - coordination
+      summary: Consultar estado sem executar
+      description: Consulta sem efeitos, usando POST somente para transportar IDs opacos no body. Não cria tentativa,
+        não renova lease, não autoriza executar e não reconstrói acquisitionKey. Uma reserva expirada não é retornada
+        como active. Resposta perdida de acquire é reconciliada repetindo acquire com a mesma chave.
+      parameters:
+      - $ref: '#/components/parameters/TraceParent'
+      - $ref: '#/components/parameters/TraceState'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LookupRequest'
+      responses:
+        '200':
+          description: Resumo atual ou resultado aceito; unassigned não promete elegibilidade.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            x-correlation-id:
+              $ref: '#/components/headers/CorrelationId'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LookupResponse'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /internal/v1/extraction-coordination/renew:
+    post:
+      operationId: renewExtractionAttempt
+      tags:
+      - coordination
+      summary: Renovar autorização vigente
+      description: Validar tentativa atual, identidade autorizada e prazo segundo relógio do serviço. Nunca reativar
+        tentativa expirada/substituída/encerrada, nem reduzir leaseExpiresAt. Serviço escolhe o prazo; resposta
+        perdida não permite presumir que houve renovação. Não é promessa de idempotência temporal nem extensão de
+        timeout do broker.
+      parameters:
+      - $ref: '#/components/parameters/TraceParent'
+      - $ref: '#/components/parameters/TraceState'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AttemptIdentity'
+      responses:
+        '200':
+          description: Autorização existente renovada; não cria outro processamento.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            x-correlation-id:
+              $ref: '#/components/headers/CorrelationId'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActiveExecution'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /internal/v1/extraction-coordination/complete:
+    post:
+      operationId: completeExtractionAttempt
+      tags:
+      - coordination
+      summary: Confirmar resultado duravelmente
+      description: Reconhecer primeiro um resultado idêntico já aceito para a tentativa, inclusive após expiração.
+        Conteúdo diferente conflita. Caso contrário exigir tentativa vigente e lease válido, validar identidade/destino/medidas
+        e persistir resultado, estado e efeitos duráveis atomicamente antes de responder. Upload isolado não é conclusão.
+      parameters:
+      - $ref: '#/components/parameters/TraceParent'
+      - $ref: '#/components/parameters/TraceState'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExtractionResult'
+            examples:
+              result:
+                summary: Medidas apenas ilustrativas; não definem regra de contagem de frames.
+                value:
+                  jobId: job-42
+                  videoId: video-7
+                  attemptId: attempt-3
+                  archive:
+                    bucket: resultados-exemplo
+                    key: jobs/job-42/attempt-3/frames.zip
+                    versionId: versao-zip
+                  frameCount: 3
+                  archiveSizeBytes: 120000
+                  processingDurationNs: 2000000000
+      responses:
+        '200':
+          description: Resultado aceito ou repetição reconhecida, preservando completedAt e efeitos.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            x-correlation-id:
+              $ref: '#/components/headers/CorrelationId'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompletedExecution'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+  /internal/v1/extraction-coordination/fail:
+    post:
+      operationId: reportExtractionFailure
+      tags:
+      - coordination
+      summary: Registrar falha da tentativa
+      description: Verificar vigência/lease, registrar falha e encerrar autorização atomicamente, concorrendo com
+        complete e renew; na corrida com uma nova conclusão somente um desfecho é aceito e o outro fica obsoleto.
+        Não decide automaticamente retry, falha definitiva do job ou ACK. Reconhecer repetição idêntica já aceita
+        antes de verificar lease; conteúdo diferente retorna failure_conflict. Não substituir resultado concluído
+        por falha, inclusive sob erro de limpeza posterior.
+      parameters:
+      - $ref: '#/components/parameters/TraceParent'
+      - $ref: '#/components/parameters/TraceState'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FailureRequest'
+      responses:
+        '200':
+          description: Falha registrada ou repetição reconhecida, preservando recordedAt.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+            x-correlation-id:
+              $ref: '#/components/headers/CorrelationId'
+            x-request-id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordedFailure'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+        '503':
+          $ref: '#/components/responses/Error503'
+components:
+  schemas:
+    Identifier:
+      type: string
+      minLength: 1
+      pattern: \S
+      description: Identificador opaco, com ao menos um caractere não branco. Não normalizar, aparar espaços ou
+        exigir UUID. Não representa autorização.
+    NonNegativeInt64:
+      type: integer
+      format: int64
+      minimum: 0
+      maximum: 9223372036854775807
+      description: Inteiro exato de 64 bits. A unidade é declarada pelo campo; campos Ns usam nanossegundos. Não
+        converter por float64 ou JavaScript Number.
+      examples:
+      - 0
+      - 9007199254740993
+      - 9223372036854775807
+    PositiveInt64:
+      type: integer
+      format: int64
+      minimum: 1
+      maximum: 9223372036854775807
+      description: Inteiro positivo exato de 64 bits; faixa técnica, sem limite adicional de produto.
+      examples:
+      - 1
+      - 9007199254740993
+      - 9223372036854775807
+    Timestamp:
+      type: string
+      format: date-time
+      description: Instante RFC 3339 atribuído pelo relógio do serviço. Os exemplos não definem duração de lease.
+    ObjectReference:
+      type: object
+      additionalProperties: false
+      required:
+      - bucket
+      - key
+      properties:
+        bucket:
+          $ref: '#/components/schemas/Identifier'
+        key:
+          $ref: '#/components/schemas/Identifier'
+        versionId:
+          type: string
+          description: Opcional; ausente ou vazio significa versão não especificada. Imutabilidade da origem ainda
+            deve ser garantida pelo serviço.
+    VideoSource:
+      type: object
+      additionalProperties: false
+      required:
+      - videoId
+      - object
+      properties:
+        videoId:
+          $ref: '#/components/schemas/Identifier'
+        object:
+          $ref: '#/components/schemas/ObjectReference'
+    VideoSegment:
+      type: object
+      additionalProperties: false
+      required:
+      - startNs
+      - endNs
+      properties:
+        startNs:
+          $ref: '#/components/schemas/NonNegativeInt64'
+        endNs:
+          $ref: '#/components/schemas/PositiveInt64'
+      description: Trecho [startNs,endNs). Validar endNs > startNs no serviço; comparação entre campos não é expressa
+        pelo schema.
+    ExtractionOptions:
+      type: object
+      additionalProperties: false
+      required:
+      - mode
+      - segments
+      - frameIntervalNs
+      - imageFormat
+      properties:
+        mode:
+          type: string
+          enum:
+          - sampling
+          - all_frames
+        segments:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/VideoSegment'
+          description: Ordem cronológica obrigatória, sem sobreposição. Adjacência permitida; não ordenar nem unir
+            automaticamente.
+        frameIntervalNs:
+          $ref: '#/components/schemas/NonNegativeInt64'
+        imageFormat:
+          type: string
+          enum:
+          - png
+          - jpeg
+      allOf:
+      - if:
+          properties:
+            mode:
+              const: sampling
+        then:
+          properties:
+            frameIntervalNs:
+              $ref: '#/components/schemas/PositiveInt64'
+        else:
+          properties:
+            frameIntervalNs:
+              const: 0
+    ExtractionJob:
+      type: object
+      additionalProperties: false
+      required:
+      - jobId
+      - attemptId
+      - source
+      - options
+      properties:
+        jobId:
+          $ref: '#/components/schemas/Identifier'
+        attemptId:
+          $ref: '#/components/schemas/Identifier'
+        source:
+          $ref: '#/components/schemas/VideoSource'
+        options:
+          $ref: '#/components/schemas/ExtractionOptions'
+    ExtractionResult:
+      type: object
+      additionalProperties: false
+      required:
+      - jobId
+      - videoId
+      - attemptId
+      - archive
+      - frameCount
+      - archiveSizeBytes
+      - processingDurationNs
+      properties:
+        jobId:
+          $ref: '#/components/schemas/Identifier'
+        videoId:
+          $ref: '#/components/schemas/Identifier'
+        attemptId:
+          $ref: '#/components/schemas/Identifier'
+        archive:
+          $ref: '#/components/schemas/ObjectReference'
+        frameCount:
+          $ref: '#/components/schemas/PositiveInt64'
+        archiveSizeBytes:
+          $ref: '#/components/schemas/PositiveInt64'
+        processingDurationNs:
+          $ref: '#/components/schemas/NonNegativeInt64'
+    AcquisitionRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - jobId
+      - acquisitionKey
+      properties:
+        jobId:
+          $ref: '#/components/schemas/Identifier'
+        acquisitionKey:
+          $ref: '#/components/schemas/Identifier'
+    LookupRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - jobId
+      properties:
+        jobId:
+          $ref: '#/components/schemas/Identifier'
+    AttemptIdentity:
+      type: object
+      additionalProperties: false
+      required:
+      - jobId
+      - attemptId
+      properties:
+        jobId:
+          $ref: '#/components/schemas/Identifier'
+        attemptId:
+          $ref: '#/components/schemas/Identifier'
+    ActiveAssignment:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - job
+      - destination
+      - leaseExpiresAt
+      properties:
+        kind:
+          const: active
+          type: string
+        job:
+          $ref: '#/components/schemas/ExtractionJob'
+        destination:
+          $ref: '#/components/schemas/ObjectReference'
+        leaseExpiresAt:
+          $ref: '#/components/schemas/Timestamp'
+      description: Autoriza a aquisição vigente, até a expiração segundo o serviço. Repetição não transfere posse
+        nem renova lease; devolve o prazo vigente, incluindo renovação concorrente já aceita.
+    CompletedExecution:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - result
+      - completedAt
+      properties:
+        kind:
+          const: completed
+          type: string
+        result:
+          $ref: '#/components/schemas/ExtractionResult'
+        completedAt:
+          $ref: '#/components/schemas/Timestamp'
+      description: Resultado aceito duravelmente. Repetições preservam resultado e completedAt.
+    UnassignedExecution:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - jobId
+      properties:
+        kind:
+          const: unassigned
+          type: string
+        jobId:
+          $ref: '#/components/schemas/Identifier'
+      description: Sem tentativa ativa nem resultado aceito. Não implica elegibilidade, retry ou estado final do
+        produto.
+    ActiveExecution:
+      type: object
+      additionalProperties: false
+      required:
+      - kind
+      - jobId
+      - attemptId
+      - leaseExpiresAt
+      properties:
+        kind:
+          const: active
+          type: string
+        jobId:
+          $ref: '#/components/schemas/Identifier'
+        attemptId:
+          $ref: '#/components/schemas/Identifier'
+        leaseExpiresAt:
+          $ref: '#/components/schemas/Timestamp'
+      description: Resumo da tentativa vigente. A consulta não autoriza um novo executor; renovação apenas estende
+        autorização existente.
+    FailureReport:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - message
+      properties:
+        code:
+          $ref: '#/components/schemas/Identifier'
+        message:
+          type: string
+          minLength: 1
+          description: Descrição técnica em português, sem credenciais, stack trace ou dados pessoais.
+    FailureRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - jobId
+      - attemptId
+      - failure
+      properties:
+        jobId:
+          $ref: '#/components/schemas/Identifier'
+        attemptId:
+          $ref: '#/components/schemas/Identifier'
+        failure:
+          $ref: '#/components/schemas/FailureReport'
+    RecordedFailure:
+      type: object
+      additionalProperties: false
+      required:
+      - jobId
+      - attemptId
+      - failure
+      - recordedAt
+      properties:
+        jobId:
+          $ref: '#/components/schemas/Identifier'
+        attemptId:
+          $ref: '#/components/schemas/Identifier'
+        failure:
+          $ref: '#/components/schemas/FailureReport'
+        recordedAt:
+          $ref: '#/components/schemas/Timestamp'
+      description: Falha registrada para a tentativa. Não decide retry, falha definitiva do job ou ACK do broker.
+    Problem:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - title
+      - status
+      - detail
+      - code
+      properties:
+        type:
+          type: string
+          const: about:blank
+        title:
+          type: string
+          description: Resumo do status HTTP em português.
+        status:
+          type: integer
+          enum:
+          - 400
+          - 401
+          - 403
+          - 404
+          - 409
+          - 500
+          - 503
+        detail:
+          type: string
+          description: Explicação em português, sem dados sensíveis ou detalhes internos.
+        code:
+          type: string
+          enum:
+          - invalid_request
+          - unauthenticated
+          - forbidden
+          - job_not_found
+          - job_not_eligible
+          - attempt_unavailable
+          - attempt_obsolete
+          - result_conflict
+          - failure_conflict
+          - coordination_unavailable
+          - internal_error
+        instance:
+          type: string
+          format: uri-reference
+    AcquisitionResponse:
+      oneOf:
+      - $ref: '#/components/schemas/ActiveAssignment'
+      - $ref: '#/components/schemas/CompletedExecution'
+      discriminator:
+        propertyName: kind
+        mapping:
+          active: '#/components/schemas/ActiveAssignment'
+          completed: '#/components/schemas/CompletedExecution'
+    LookupResponse:
+      oneOf:
+      - $ref: '#/components/schemas/UnassignedExecution'
+      - $ref: '#/components/schemas/ActiveExecution'
+      - $ref: '#/components/schemas/CompletedExecution'
+      discriminator:
+        propertyName: kind
+        mapping:
+          unassigned: '#/components/schemas/UnassignedExecution'
+          active: '#/components/schemas/ActiveExecution'
+          completed: '#/components/schemas/CompletedExecution'
+  parameters:
+    TraceParent:
+      name: traceparent
+      in: header
+      required: false
+      description: W3C Trace Context; valor inválido é descartado pelo propagador, sem alterar idempotência.
+      schema:
+        type: string
+    TraceState:
+      name: tracestate
+      in: header
+      required: false
+      description: Contexto W3C opcional; respeitar limites e confiança do propagador.
+      schema:
+        type: string
+    CorrelationId:
+      name: x-correlation-id
+      in: header
+      required: false
+      description: Preservar UUID v4 canônico somente de origem interna confiável; ausente/inválido recebe outro,
+        sem rejeitar o payload por esse motivo.
+      schema:
+        type: string
+    RequestId:
+      name: x-request-id
+      in: header
+      required: false
+      description: UUID v4 por chamada HTTP, inclusive retentativas. Não substitui acquisitionKey; ausente/inválido
+        recebe outro.
+      schema:
+        type: string
+  headers:
+    CacheControl:
+      description: Evitar cache de estado e de referências internas.
+      schema:
+        type: string
+        const: no-store
+    CorrelationId:
+      description: UUID v4 canônico válido do fluxo interno confiável ou gerado pelo serviço.
+      schema:
+        type: string
+        format: uuid
+    RequestId:
+      description: UUID v4 canônico válido da requisição atual ou gerado pelo serviço.
+      schema:
+        type: string
+        format: uuid
+  responses:
+    Error400:
+      description: JSON ou contrato de domínio inválido. code=invalid_request; não processar parcialmente.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+        x-correlation-id:
+          $ref: '#/components/headers/CorrelationId'
+        x-request-id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error401:
+      description: Identidade ausente/inválida; mecanismo de autenticação ainda será definido antes da implementação.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+        x-correlation-id:
+          $ref: '#/components/headers/CorrelationId'
+        x-request-id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error403:
+      description: Operação não autorizada; identificadores e chave de aquisição não concedem permissão.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+        x-correlation-id:
+          $ref: '#/components/headers/CorrelationId'
+        x-request-id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error404:
+      description: Job não encontrado. Não prova ausência de efeitos anteriores nem autoriza reprocessamento.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+        x-correlation-id:
+          $ref: '#/components/headers/CorrelationId'
+        x-request-id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error409:
+      description: Conflito de elegibilidade, tentativa ou conteúdo. Ver códigos por operação no documento de semântica.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+        x-correlation-id:
+          $ref: '#/components/headers/CorrelationId'
+        x-request-id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error500:
+      description: Erro interno; não presumir rollback ou ausência de commit ao perder a confirmação.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+        x-correlation-id:
+          $ref: '#/components/headers/CorrelationId'
+        x-request-id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Error503:
+      description: Coordenação indisponível; a falha de comunicação não resolve a ambiguidade do resultado.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+        x-correlation-id:
+          $ref: '#/components/headers/CorrelationId'
+        x-request-id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'

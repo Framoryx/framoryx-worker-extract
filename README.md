@@ -1,8 +1,10 @@
 # Framoryx Worker Extract
 
-Worker Go para a extração de frames e geração de arquivos ZIP. O repositório contém o domínio, logs JSON e exportadores de métricas e traces por OTLP/HTTP. A orquestração e os adapters são entregues em incrementos próprios.
+Worker Go para a extração de frames e geração de arquivos ZIP. O repositório contém o domínio, a orquestração por portas com dependências simuladas, logs JSON e exportadores de métricas e traces por OTLP/HTTP. Os adapters são entregues em incrementos próprios.
 
 O executável atual inicializa a observabilidade e aguarda um sinal de encerramento. O consumidor de mensagens e os adapters de processamento, armazenamento e coordenação ainda não estão conectados ao bootstrap. Subir o container não inicia uma extração.
+
+O [contrato de coordenação HTTP/OpenAPI](docs/contracts/extraction-coordination.md) apresenta a proposta de aquisição, consulta, renovação, conclusão e falha para a futura contraparte Spring. A tabela no documento distingue o repositório existente do serviço ainda não criado; não há cliente ou servidor HTTP implementado nessa entrega.
 
 ## Executar localmente com Grafana
 

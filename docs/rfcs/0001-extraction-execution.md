@@ -1,12 +1,14 @@
 # RFC 0001 Execução de extrações e persistência
 
-Estado: Domínio e orquestração por portas implementados; integrações ainda propostas. Atualização: 22/11/2026.
+Estado: Domínio e orquestração por portas implementados; contrato HTTP documentado como proposta; integrações ainda propostas. Atualização: 28/11/2026.
 
 O plano delimita o contrato de execução entre o serviço de negócio em Spring e o worker Go, antes de conectar mensageria e processamento real. O domínio representa os modos e trechos escolhidos, e a aplicação orquestra aquisição, produção, upload e confirmação por portas testadas com dependências simuladas. Metadados e tentativas permanecem sob responsabilidade da contraparte de negócio; nenhuma implementação remota foi adicionada.
 
 Após o merge e a autorização de continuidade, o primeiro incremento aplica D4/D6: resultado lógico único e validação de saída com frames e tamanho de ZIP positivos. Para D5 foram confirmados intervalo configurável e positivo, ordem cronológica e rejeição de sobreposições. O contrato de domínio exige modo explícito e ao menos um trecho [Start, End), com início incluído e fim excluído; trechos adjacentes são válidos. A validação não ordena nem une seleções. O modo de todos os frames exige intervalo de amostragem zero, pois esse parâmetro não se aplica a ele.
 
 Esta confirmação não fecha contratos de transporte, limites operacionais, recuperação ou integrações das etapas seguintes. A representação com `time.Duration` não promete precisão de FFmpeg nem decide como quadros serão mapeados para timestamps.
+
+Em 28/11/2026 foi autorizada a elaboração do [contrato HTTP/OpenAPI de coordenação](../contracts/extraction-coordination.md), com aquisição, consulta, renovação, conclusão e registro de falha. A versão `0.1.0-draft` torna rotas, payloads, erros e semântica revisáveis; não implementa a contraparte Spring ou um adapter HTTP e não fecha banco, broker, autenticação, prazos de lease ou política de repetição. A especificação exige revisão própria do ciclo de vida porque as portas atuais não oferecem consulta, renovação e relato de falha.
 
 ## Aplicação testável
 
@@ -105,7 +107,7 @@ O aceite de um job e a intenção de publicá-lo devem fazer parte da mesma tran
 
 ## Coordenação da execução
 
-A recomendação inicial é um contrato interno de operações explícitas com resposta de aceite durável. O transporte candidato é HTTP. As operações abaixo descrevem semântica; não fixam rotas, payloads ou códigos de resposta.
+A recomendação inicial é um contrato interno de operações explícitas com resposta de aceite durável. A elaboração HTTP foi autorizada; a [especificação OpenAPI](../contracts/extraction-coordination.openapi.yaml) propõe rotas, payloads e códigos para revisão. As garantias abaixo continuam dependendo da implementação transacional da contraparte, sem serviço remoto criado nesta entrega.
 
 | Operação | Garantia necessária |
 |---|---|
