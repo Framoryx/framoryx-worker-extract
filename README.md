@@ -46,11 +46,13 @@ No Grafana, abra **Explore** e escolha:
 
 O intervalo de exportação de métricas no Compose é de cinco segundos. O bootstrap ocioso não registra extrações ou spans de processamento, portanto consultas vazias são esperadas até que a instrumentação seja utilizada por uma execução real. Registrar os instrumentos não equivale a produzir pontos de métricas. O ambiente não gera dados fictícios.
 
-Os logs JSON do worker são escritos em stdout e podem ser acompanhados com:
+Os logs JSON do worker são escritos em stdout, um objeto por linha, e podem ser acompanhados com:
 
 ```sh
 docker compose logs --follow worker
 ```
+
+Cada linha segue o esquema compartilhado com os serviços Spring: `@timestamp` em UTC, `level`, `message`, `service.name`, `schema.version`, `event` e, quando presentes no contexto, `traceId`, `spanId`, `correlationId` e `requestId`. Erros aparecem como `exception.type` e `exception.message`. O bootstrap registra `worker.started`, `worker.stopping` e `worker.stopped`; uma falha fatal registra `worker.failed`. Campos, proteção contra valores forjados, opções do handler e responsabilidades do chamador estão em [logs estruturados](docs/logging.md).
 
 Este Compose não encaminha automaticamente stdout ao Loki. A presença da fonte Loki no Grafana não significa que os logs do worker já foram ingeridos. Também não há coleta automática de profiles; a auto-instrumentação eBPF está desabilitada.
 
@@ -62,7 +64,7 @@ Com Docker, Compose e Python 3 disponíveis:
 python3 scripts/ci/check-compose.py
 ```
 
-O script usa um projeto Compose com nome exclusivo e volume descartável. Ele verifica o bootstrap e as permissões do worker, envia uma métrica e um trace de conectividade por OTLP, consulta ambos pelo Grafana, encerra o worker por `SIGTERM` e verifica que uma pasta do Grafana persiste após recriar o container. Ao terminar, tenta preservar diagnósticos e remover exclusivamente os containers e volumes desse projeto de validação, inclusive em falhas. As portas alternativas `GRAFANA_PORT` e `OTLP_HTTP_PORT` também são respeitadas.
+O script usa um projeto Compose com nome exclusivo e volume descartável. Ele verifica o bootstrap, o esquema dos logs e as permissões do worker, envia uma métrica e um trace de conectividade por OTLP, consulta ambos pelo Grafana, encerra o worker por `SIGTERM`, confirma os eventos de encerramento e verifica que uma pasta do Grafana persiste após recriar o container. Ao terminar, tenta preservar diagnósticos e remover exclusivamente os containers e volumes desse projeto de validação, inclusive em falhas. As portas alternativas `GRAFANA_PORT` e `OTLP_HTTP_PORT` também são respeitadas.
 
 Os sinais de teste usam o serviço `framoryx-compose-validation` e a métrica `framoryx.app.validation.connectivity`; não representam extrações de vídeo. A validação de ingestão exercita o receptor e as fontes de dados do backend. Ela não comprova que um consumidor ou um adapter de extração já esteja implementado no worker.
 

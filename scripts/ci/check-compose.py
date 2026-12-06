@@ -1,4 +1,6 @@
 import argparse
+import re
+from datetime import datetime
 import json
 import os
 import shlex
@@ -13,6 +15,7 @@ from pathlib import Path
 
 
 SERVICE = "framoryx-compose-validation"
+WORKER_SERVICE = "framoryx-worker-extract"
 SPAN_NAME = "Validação de conectividade do ambiente local"
 FOLDER_API = "/apis/folder.grafana.app/v1/namespaces/default/folders"
 FOLDER_UID = "framoryx-validation"
@@ -133,16 +136,59 @@ def inspect_worker(compose):
     require(host["ReadonlyRootfs"], "O filesystem do worker permite escrita.")
     require("ALL" in host["CapDrop"], "As capabilities do worker não foram removidas.")
     require(any(value.startswith("no-new-privileges") for value in host["SecurityOpt"]), "Elevação de privilégios permitida.")
+    records = worker_records(identifier)
+    require(has_event(records, "worker.started", "success"), "Bootstrap do worker não confirmado.")
+
+
+def worker_records(identifier):
     logs = command("docker", "logs", identifier)
     records = [json.loads(line) for line in logs.splitlines() if line.strip()]
-    require(any(record.get("msg", "").startswith("Rastreabilidade inicializada") for record in records), "Bootstrap do worker não confirmado.")
+    require(all(valid_record(record) for record in records), "Log do worker fora do esquema JSON compartilhado.")
+    return records
+
+
+def valid_record(record):
+    return (
+        isinstance(record, dict)
+        and valid_timestamp(record.get("@timestamp"))
+        and isinstance(record.get("level"), str)
+        and re.fullmatch(r"(?:DEBUG|INFO|WARN|ERROR)(?:[+-]\d+)?", record["level"]) is not None
+        and isinstance(record.get("message"), str)
+        and record.get("service.name") == WORKER_SERVICE
+        and type(record.get("schema.version")) is int
+        and record.get("schema.version") == 1
+        and isinstance(record.get("event"), str)
+        and bool(record["event"].strip())
+        and ("event.outcome" not in record or record["event.outcome"] in ("success", "failure"))
+        and ("duration_ms" not in record or type(record["duration_ms"]) is int and record["duration_ms"] >= 0)
+        and not any(key in record for key in ("time", "msg", "service"))
+    )
+
+
+def valid_timestamp(value):
+    if not isinstance(value, str) or re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z", value) is None:
+        return False
+    try:
+        datetime.fromisoformat(value)
+        return True
+    except ValueError:
+        return False
+
+
+def has_event(records, event, outcome):
+    matching = [record for record in records if record.get("event") == event]
+    return len(matching) == 1 and matching[0].get("event.outcome") == outcome
 
 
 def stop_worker(compose):
     command(*compose, "stop", "worker")
-    container = json.loads(command("docker", "inspect", worker_id(compose)))[0]
+    identifier = worker_id(compose)
+    container = json.loads(command("docker", "inspect", identifier))[0]
     state = container["State"]
     require(not state["Running"] and state["ExitCode"] == 0 and not state["OOMKilled"], "Encerramento do worker falhou.")
+    records = worker_records(identifier)
+    require(sum(record.get("event") == "worker.stopping" for record in records) == 1, "Solicitação de encerramento do worker não registrada.")
+    require(has_event(records, "worker.stopped", "success"), "Finalização do worker não registrada como sucesso.")
     print("Worker encerrado por SIGTERM com código zero.", flush=True)
 
 

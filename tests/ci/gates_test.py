@@ -85,5 +85,35 @@ class ComposeGateTests(unittest.TestCase):
                 self.assertEqual(COMPOSE.finish_validation(["docker", "compose", "--project-name", "framoryx-validation-test"], Path(directory), 0), 1)
 
 
+class LogRecordTests(unittest.TestCase):
+    def test_shared_log_schema_rejects_invalid_fields(self):
+        valid = {"@timestamp": "2026-12-05T12:00:00.123456789Z", "level": "INFO", "message": "Worker iniciado", "service.name": "framoryx-worker-extract", "schema.version": 1, "event": "worker.started", "event.outcome": "success"}
+        self.assertTrue(COMPOSE.valid_record(valid))
+        for key in ["@timestamp", "level", "message", "service.name", "schema.version", "event"]:
+            invalid = {k: v for k, v in valid.items() if k != key}
+            with self.subTest(missing=key):
+                self.assertFalse(COMPOSE.valid_record(invalid))
+        updates = [
+            {"@timestamp": "not-a-date"}, {"@timestamp": "2026-99-01T00:00:00Z"},
+            {"@timestamp": "2026-12-05T12:00:00-03:00"}, {"level": "info"},
+            {"message": {}}, {"schema.version": True}, {"schema.version": 2},
+            {"event": " \t"}, {"service.name": "other"}, {"event.outcome": "pending"},
+            {"duration_ms": -1}, {"duration_ms": True}, {"duration_ms": 1.5},
+            {"time": "legacy"}, {"msg": "legacy"}, {"service": "legacy"},
+        ]
+        for update in updates:
+            with self.subTest(update=update):
+                self.assertFalse(COMPOSE.valid_record({**valid, **update}))
+        self.assertTrue(COMPOSE.valid_record({**valid, "level": "INFO+2", "duration_ms": 0}))
+
+    def test_lifecycle_requires_exactly_one_event_with_expected_outcome(self):
+        event = {"event": "worker.stopped", "event.outcome": "success"}
+        self.assertTrue(COMPOSE.has_event([event], "worker.stopped", "success"))
+        self.assertFalse(COMPOSE.has_event([], "worker.stopped", "success"))
+        self.assertFalse(COMPOSE.has_event([event, event], "worker.stopped", "success"))
+        self.assertFalse(COMPOSE.has_event([event, {**event, "event.outcome": "failure"}], "worker.stopped", "success"))
+        self.assertFalse(COMPOSE.has_event([{**event, "event.outcome": "failure"}], "worker.stopped", "success"))
+
+
 if __name__ == "__main__":
     unittest.main()
