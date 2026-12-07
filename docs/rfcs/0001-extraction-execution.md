@@ -1,6 +1,6 @@
 # RFC 0001 Execução de extrações e persistência
 
-Estado: Domínio e orquestração por portas implementados; contrato HTTP documentado como proposta; integrações ainda propostas. Atualização: 28/11/2026.
+Estado: Domínio e orquestração por portas implementados; contrato HTTP documentado como proposta; integrações do worker ainda propostas. Contraparte Spring com persistência implementada e outbox implementada no fluxo interno. Atualização: 06/12/2026.
 
 O plano delimita o contrato de execução entre o serviço de negócio em Spring e o worker Go, antes de conectar mensageria e processamento real. O domínio representa os modos e trechos escolhidos, e a aplicação orquestra aquisição, produção, upload e confirmação por portas testadas com dependências simuladas. Metadados e tentativas permanecem sob responsabilidade da contraparte de negócio; nenhuma implementação remota foi adicionada.
 
@@ -9,6 +9,27 @@ Após o merge e a autorização de continuidade, o primeiro incremento aplica D4
 Esta confirmação não fecha contratos de transporte, limites operacionais, recuperação ou integrações das etapas seguintes. A representação com `time.Duration` não promete precisão de FFmpeg nem decide como quadros serão mapeados para timestamps.
 
 Em 28/11/2026 foi autorizada a elaboração do [contrato HTTP/OpenAPI de coordenação](../contracts/extraction-coordination.md), com aquisição, consulta, renovação, conclusão e registro de falha. A versão `0.1.0-draft` torna rotas, payloads, erros e semântica revisáveis; não implementa a contraparte Spring ou um adapter HTTP e não fecha banco, broker, autenticação, prazos de lease ou política de repetição. A especificação exige revisão própria do ciclo de vida porque as portas atuais não oferecem consulta, renovação e relato de falha.
+
+## Contraparte Spring
+
+O serviço de negócio existe no repositório `Framoryx/framoryx-srv-media`. As decisões sobre a parte que pertence a ele ficam registradas lá, e este RFC não as duplica:
+
+| Documento no repositório Spring | Assunto | Situação |
+|---|---|---|
+| `docs/adrs/0001-postgresql-metadados.md` | PostgreSQL como banco principal e autoridade dos metadados; serviço como único escritor | Aceita; cadastro de vídeo, job, trechos e intenção implementado |
+| `docs/adrs/0002-publicacao-outbox.md` | Transactional outbox, entrega pelo menos uma vez, mesmo `message_id` em toda publicação | Aceita; relay implementado e desabilitado por padrão |
+| `docs/adrs/0003-contexto-duravel.md` | Contexto de rastreabilidade gravado com a intenção e restaurado na publicação | Aceita; implementada no fluxo interno |
+| `docs/rfcs/0001-solicitacao-outbox.md` | Solicitação interna, claim, lease técnico de publicação, desfechos e duplicatas | Implementado no fluxo interno |
+| `docs/contracts/extraction-requested-v1.md` | Mensagem AMQP `{schemaVersion, jobId}` e headers | Publisher implementado |
+
+Esses documentos aplicam parte de D1 e a recomendação de outbox desta seção de persistência. Eles **não** decidem D2, D3, D7, D8 ou D9, nem implementam coordenação HTTP, tentativas, lease de execução, resultado oficial ou o consumidor do worker. As linhas da tabela de decisões abaixo continuam com o estado descrito nela.
+
+Consequências para o futuro consumidor, válidas enquanto as decisões pendentes não mudarem:
+
+- A mesma mensagem pode chegar mais de uma vez com o mesmo `message_id`, inclusive depois de confirmada pelo broker. O consumidor precisa ser idempotente e consultar a coordenação; `message_id` não é chave de aquisição nem autorização.
+- O lease técnico usado pelo relay para publicar não é a reserva de execução descrita em [Coordenação da execução](#coordenação-da-execução).
+- Confirmação de publicação não indica que o job foi adquirido, processado ou que um ZIP existe.
+- A mensagem pode trazer `x-correlation-id`, `x-journal-id`, `x-session-id` e W3C `traceparent`/`tracestate`. O worker hoje aceita `correlationId` somente como UUID e não modela `journalId` nem `sessionId`; essa interoperabilidade continua pendente.
 
 ## Aplicação testável
 
@@ -52,7 +73,7 @@ O domínio verifica a estrutura dos trechos, sem consultar a duração real do v
 
 A grade de amostragem, incluindo se reinicia no início de cada trecho ou segue uma referência global, permanece pendente para a etapa 4. Um intervalo maior que o trecho continua representável; o executor deverá aplicar a convenção definida e verificar se há quadros selecionáveis. O início incluído é uma fronteira temporal, não a garantia de existir um quadro exatamente nesse timestamp. Sem frames, o resultado não pode ser aceito como concluído.
 
-As seções de responsabilidades, persistência e coordenação descrevem um contrato entre aplicações; a ordem de implementação delimita o trabalho interno do worker e a contraparte necessária. A localização em `docs/rfcs/` é provisória: a organização oficial da documentação e o repositório do serviço Spring ainda precisam ser definidos. Publicar aqui permite revisar o contrato junto ao código existente, sem determinar a quantidade de serviços nem substituir uma visão C4 do sistema.
+As seções de responsabilidades, persistência e coordenação descrevem um contrato entre aplicações; a ordem de implementação delimita o trabalho interno do worker e a contraparte necessária. A localização em `docs/rfcs/` é provisória: a organização oficial da documentação ainda precisa ser definida. O serviço Spring está em `Framoryx/framoryx-srv-media` e registra suas próprias decisões, conforme [Contraparte Spring](#contraparte-spring). Publicar aqui permite revisar o contrato junto ao código existente, sem determinar a quantidade de serviços nem substituir uma visão C4 do sistema.
 
 ## Responsabilidades propostas
 
@@ -105,6 +126,8 @@ O registro da solicitação antecede a existência física do ZIP. A disponibili
 
 O aceite de um job e a intenção de publicá-lo devem fazer parte da mesma transação. Um publicador posterior envia essa intenção ao broker e registra a confirmação, tolerando repetição. O padrão [transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) trata a janela entre commit no banco e envio da mensagem; não torna banco, broker e armazenamento uma única transação.
 
+No serviço Spring, essa recomendação foi adotada para o despacho da solicitação (ADR 0002 e RFC 0001 daquele repositório): job, trechos e intenção em uma transação, relay fora dela e entrega pelo menos uma vez. A persistência de tentativas, conclusão e falha continua proposta.
+
 ## Coordenação da execução
 
 A recomendação inicial é um contrato interno de operações explícitas com resposta de aceite durável. A elaboração HTTP foi autorizada; a [especificação OpenAPI](../contracts/extraction-coordination.openapi.yaml) propõe rotas, payloads e códigos para revisão. As garantias abaixo continuam dependendo da implementação transacional da contraparte, sem serviço remoto criado nesta entrega.
@@ -127,7 +150,7 @@ Eventos de resultado são uma alternativa ao retorno por HTTP. Eles exigem publi
 
 ## Despacho e confirmação do broker
 
-O produto de broker continua pendente. RabbitMQ aparece nesta seção somente como referência para comparar garantias e limites; sua versão e tipo de fila não foram escolhidos.
+O serviço Spring já implementa o publisher com RabbitMQ, publisher confirms e publicação `mandatory`. Versão do broker e tipo de fila continuam não escolhidos, e as recomendações abaixo sobre ACK de consumo seguem pendentes (D7).
 
 A recomendação inicial é confirmar consumo somente após o serviço aceitar duravelmente o resultado ou uma falha definitiva. Assim, a mensagem permanece disponível para repetição até existir um desfecho oficial. Quando uma duplicata chega e o job já terminou, o estado durável permite confirmá-la sem executar novamente.
 
@@ -143,7 +166,7 @@ No exemplo do RabbitMQ, [publisher confirms e consumer acknowledgements](https:/
 
 | Cenário | Comportamento proposto |
 |---|---|
-| Job salvo e envio ao broker falha | Manter intenção durável; repetir despacho com a mesma identidade do job |
+| Job salvo e envio ao broker falha | Manter intenção durável; repetir despacho com a mesma identidade do job e da mensagem (implementado no relay interno Spring, desabilitado por padrão) |
 | Aquisição foi aceita e resposta se perdeu | Consultar/repetir aquisição com identidade idempotente; não criar tentativa concorrente |
 | Worker cai antes de concluir | Expirar a autorização; serviço agenda recuperação durável conforme política de tentativas |
 | ZIP enviado e resposta de conclusão se perde | Consultar estado e repetir a mesma conclusão; não reexecutar enquanto o resultado durável puder ser confirmado |
@@ -169,7 +192,7 @@ Cada etapa abaixo pode originar um PR próprio após aprovação do seu recorte.
 
 O caso de uso da etapa 2 deverá receber o contexto e distinguir aquisição, produção do artefato e confirmação do resultado. As portas descrevem necessidades do fluxo, sem importar SDKs ou conceitos de broker no domínio. A forma exata dos contratos será revisada junto à etapa 3, antes de qualquer cliente de coordenação real.
 
-A etapa 3 pertence ao serviço responsável; sua implementação e repositório ainda não existem neste recorte. As etapas 2 e 4 podem usar simuladores para testes de contrato, mas a etapa 5 e a validação ponta a ponta exigem a contraparte real. Nenhum teste contra simulador comprova persistência, autenticação ou recuperação no serviço de produção.
+A etapa 3 pertence ao serviço responsável. No repositório Spring existem o cadastro PostgreSQL e o despacho por outbox implementada no fluxo interno; aquisição, renovação, conclusão, falha e lease de execução ainda não existem. As etapas 2 e 4 podem usar simuladores para testes de contrato, mas a etapa 5 e a validação ponta a ponta exigem a contraparte real. Nenhum teste contra simulador comprova persistência, autenticação ou recuperação no serviço de produção.
 
 Dois cuidados atravessam as etapas: autenticação e limites de acesso das integrações devem ser detalhados antes de expô-las; logs e métricas não podem substituir persistência ou conceder autorização. A instrumentação futura preserva o prefixo `framoryx.app`, sem dependência de telemetria no domínio.
 
