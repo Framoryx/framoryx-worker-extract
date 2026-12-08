@@ -6,6 +6,10 @@ O executável atual inicializa a observabilidade e aguarda um sinal de encerrame
 
 O [contrato de coordenação HTTP/OpenAPI](docs/contracts/extraction-coordination.md) apresenta a proposta de aquisição, consulta, renovação, conclusão e falha para a futura contraparte Spring. A tabela no documento distingue o repositório existente do serviço ainda não criado; não há cliente ou servidor HTTP implementado nessa entrega.
 
+## Executar localmente com Kubernetes
+
+O [guia de kind e kubectl](docs/kubernetes-local.md) contém o cluster local, os manifests Kustomize, a construção/carregamento da imagem e os comandos de operação. O ambiente usa uma réplica do worker e Grafana LGTM, com acesso por port-forward em loopback. Não inclui autoscaling/KEDA ou integrações de processamento. O fluxo Docker Compose abaixo continua disponível.
+
 ## Executar localmente com Grafana
 
 Pré-requisitos: Docker com daemon ativo, BuildKit habilitado e Docker Compose v2.20 ou superior. Em macOS, o runtime precisa oferecer containers Linux. Reserve memória para o worker e para o backend de observabilidade; o LGTM reúne vários processos no mesmo container.
