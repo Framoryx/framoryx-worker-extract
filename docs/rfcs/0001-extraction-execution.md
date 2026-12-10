@@ -1,6 +1,6 @@
 # RFC 0001 Execução de extrações e persistência
 
-Estado: Domínio e orquestração por portas implementados; contrato HTTP documentado como proposta; integrações do worker ainda propostas. Contraparte Spring com persistência implementada e outbox implementada no fluxo interno. Atualização: 06/12/2026.
+Estado: Domínio e orquestração por portas implementados; contrato HTTP documentado como proposta; cliente HTTP de coordenação implementado de forma isolada, sem ligação ao runtime; demais integrações do worker ainda propostas. Contraparte Spring com persistência implementada e outbox implementada no fluxo interno, sem endpoints de coordenação. Atualização: 09/12/2026.
 
 O plano delimita o contrato de execução entre o serviço de negócio em Spring e o worker Go, antes de conectar mensageria e processamento real. O domínio representa os modos e trechos escolhidos, e a aplicação orquestra aquisição, produção, upload e confirmação por portas testadas com dependências simuladas. Metadados e tentativas permanecem sob responsabilidade da contraparte de negócio; nenhuma implementação remota foi adicionada.
 
@@ -20,9 +20,11 @@ O serviço de negócio existe no repositório `Framoryx/framoryx-srv-media`. As 
 | `docs/adrs/0002-publicacao-outbox.md` | Transactional outbox, entrega pelo menos uma vez, mesmo `message_id` em toda publicação | Aceita; relay implementado e desabilitado por padrão |
 | `docs/adrs/0003-contexto-duravel.md` | Contexto de rastreabilidade gravado com a intenção e restaurado na publicação | Aceita; implementada no fluxo interno |
 | `docs/rfcs/0001-solicitacao-outbox.md` | Solicitação interna, claim, lease técnico de publicação, desfechos e duplicatas | Implementado no fluxo interno |
+| `docs/adrs/0004-aquisicao-execucao.md` | Aquisição/consulta com reserva e relógio PostgreSQL | Implementação interna, desligada por padrão |
+| `docs/adrs/0005-desfechos-execucao.md` e `docs/rfcs/0003-ciclo-execucao.md` | Renovação, conclusão única e falha idempotente | Implementação interna; novos testes PostgreSQL aguardam execução |
 | `docs/contracts/extraction-requested-v1.md` | Mensagem AMQP `{schemaVersion, jobId}` e headers | Publisher implementado |
 
-Esses documentos aplicam parte de D1 e a recomendação de outbox desta seção de persistência. Eles **não** decidem D2, D3, D7, D8 ou D9, nem implementam coordenação HTTP, tentativas, lease de execução, resultado oficial ou o consumidor do worker. As linhas da tabela de decisões abaixo continuam com o estado descrito nela.
+Esses documentos aplicam parte de D1 e a recomendação de outbox desta seção de persistência. Eles **não** decidem D2, D3, D7, D8 ou D9, não implementam coordenação HTTP nem o consumidor do worker. Tentativas, lease e registros únicos de conclusão/falha existem internamente no Spring pelas ADRs 0004/0005; disponibilidade física e efeitos de publicação do resultado continuam pendentes. As linhas da tabela de decisões abaixo continuam com o estado descrito nela.
 
 Consequências para o futuro consumidor, válidas enquanto as decisões pendentes não mudarem:
 
@@ -65,7 +67,7 @@ PNG/JPEG continuam explícitos. Aliases ou formato padrão só precisam ser deci
 
 ## Contexto e escopo
 
-O worker possui [domínio de extração](../../internal/domain/extraction/), [aplicação por portas](../../internal/application/extraction/), testes públicos de [domínio](../../tests/domain/extraction/) e [aplicação](../../tests/application/extraction/), além de observabilidade. O [bootstrap](../../cmd/main.go) ainda não consome trabalhos. Não há adapters reais de coordenação, armazenamento, extração ou persistência de negócio.
+O worker possui [domínio de extração](../../internal/domain/extraction/), [aplicação por portas](../../internal/application/extraction/), testes públicos de [domínio](../../tests/domain/extraction/) e [aplicação](../../tests/application/extraction/), além de observabilidade. O [bootstrap](../../cmd/main.go) ainda não consome trabalhos. O [cliente HTTP de coordenação](../../internal/adapters/coordination/) implementa `Coordinator` e as operações de consulta, renovação e falha, com [testes](../../tests/adapters/coordination/) contra servidores simulados; ele não está conectado ao bootstrap e não foi exercitado contra a contraparte real. Não há adapters de armazenamento, extração ou persistência de negócio.
 
 `ExtractionOptions` distingue amostragem (`sampling`) e todos os frames (`all_frames`) com seleção explícita de trechos. `FrameInterval` é positivo no primeiro modo e zero no segundo. `VideoSegment.Validate` verifica início não negativo e fim posterior ao início; a seleção exige ordem cronológica e ausência de sobreposição. `ExtractionResult.Validate` exige quantidade de frames e tamanho de ZIP positivos, mantendo duração de processamento não negativa.
 
@@ -126,7 +128,7 @@ O registro da solicitação antecede a existência física do ZIP. A disponibili
 
 O aceite de um job e a intenção de publicá-lo devem fazer parte da mesma transação. Um publicador posterior envia essa intenção ao broker e registra a confirmação, tolerando repetição. O padrão [transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) trata a janela entre commit no banco e envio da mensagem; não torna banco, broker e armazenamento uma única transação.
 
-No serviço Spring, essa recomendação foi adotada para o despacho da solicitação (ADR 0002 e RFC 0001 daquele repositório): job, trechos e intenção em uma transação, relay fora dela e entrega pelo menos uma vez. A persistência de tentativas, conclusão e falha continua proposta.
+No serviço Spring, essa recomendação foi adotada para o despacho da solicitação (ADR 0002 e RFC 0001 daquele repositório): job, trechos e intenção em uma transação, relay fora dela e entrega pelo menos uma vez. A persistência de reservas e desfechos foi implementada internamente pelas ADRs 0004/0005 do serviço; ela ainda não expõe o contrato HTTP completo nem disponibiliza fisicamente o ZIP.
 
 ## Coordenação da execução
 
@@ -187,12 +189,12 @@ Cada etapa abaixo pode originar um PR próprio após aprovação do seu recorte.
 | 1 Entregue neste incremento | Domínio alinhado aos modos/trechos, unidade de resultado e critérios de sucesso de D4 a D6 | Testes table-driven de entradas válidas/inválidas, limites estruturais e compatibilidade com PNG/JPEG; a grade temporal do executor permanece pendente para a etapa 4 |
 | 2 Entregue neste incremento | Caso de uso Go com quatro portas definidas pelo consumidor e sem adapters externos | Testes de ordem, contexto/cancelamento, erros por etapa, limpeza parcial, atribuições/recibos inválidos, resultado anterior e conclusão incerta |
 | 3 | Persistência/coordenação no serviço responsável, com operações idempotentes e recuperação | Testes de aquisição concorrente, expiração, renovação tardia, conclusão duplicada/conflitante e rejeição de tentativa antiga; sem transação aberta durante o processamento |
-| 4 | Adapters de extração, arquivo, armazenamento e coordenação, em PRs por integração, após os contratos e D9 | Testes de contrato com fixture aprovada, origem fixada, extração/ZIP sem manter todo o resultado em memória e falhas entre upload e confirmação |
+| 4 | Adapters de extração, arquivo, armazenamento e coordenação, em PRs por integração, após os contratos e D9. Cliente de coordenação entregue isoladamente; demais adapters pendentes | Testes de contrato com fixture aprovada, origem fixada, extração/ZIP sem manter todo o resultado em memória e falhas entre upload e confirmação. O cliente de coordenação tem testes contra `httptest`, sem contraparte real nem autenticação |
 | 5 | Despacho durável, consumidor e ligação ao bootstrap, após a contraparte real, D7 e D8 | Injetar queda antes/depois da aquisição e da conclusão, redelivery, indisponibilidade, espera por tentativa vigente e recuperação conforme a política de ACK |
 
 O caso de uso da etapa 2 deverá receber o contexto e distinguir aquisição, produção do artefato e confirmação do resultado. As portas descrevem necessidades do fluxo, sem importar SDKs ou conceitos de broker no domínio. A forma exata dos contratos será revisada junto à etapa 3, antes de qualquer cliente de coordenação real.
 
-A etapa 3 pertence ao serviço responsável. No repositório Spring existem o cadastro PostgreSQL e o despacho por outbox implementada no fluxo interno; aquisição, renovação, conclusão, falha e lease de execução ainda não existem. As etapas 2 e 4 podem usar simuladores para testes de contrato, mas a etapa 5 e a validação ponta a ponta exigem a contraparte real. Nenhum teste contra simulador comprova persistência, autenticação ou recuperação no serviço de produção.
+A etapa 3 pertence ao serviço responsável. No repositório Spring existem o cadastro PostgreSQL e o despacho por outbox implementada no fluxo interno; aquisição, consulta, renovação, conclusão e falha existem como casos de uso internos com lease e PostgreSQL. O contrato HTTP completo, a verificação física do ZIP e os efeitos de disponibilidade/publicação permanecem pendentes. As etapas 2 e 4 podem usar simuladores para testes de contrato, mas a etapa 5 e a validação ponta a ponta exigem a contraparte real. Nenhum teste contra simulador comprova persistência, autenticação ou recuperação no serviço de produção.
 
 Dois cuidados atravessam as etapas: autenticação e limites de acesso das integrações devem ser detalhados antes de expô-las; logs e métricas não podem substituir persistência ou conceder autorização. A instrumentação futura preserva o prefixo `framoryx.app`, sem dependência de telemetria no domínio.
 

@@ -4,7 +4,7 @@ Worker Go para a extração de frames e geração de arquivos ZIP. O repositóri
 
 O executável atual inicializa a observabilidade e aguarda um sinal de encerramento. O consumidor de mensagens e os adapters de processamento, armazenamento e coordenação ainda não estão conectados ao bootstrap. Subir o container não inicia uma extração.
 
-O [contrato de coordenação HTTP/OpenAPI](docs/contracts/extraction-coordination.md) apresenta a proposta de aquisição, consulta, renovação, conclusão e falha para a futura contraparte Spring. A tabela no documento distingue o repositório existente do serviço ainda não criado; não há cliente ou servidor HTTP implementado nessa entrega.
+O [contrato de coordenação HTTP/OpenAPI](docs/contracts/extraction-coordination.md) apresenta a proposta de aquisição, consulta, renovação, conclusão e falha com a contraparte Spring. O cliente HTTP do worker existe em `internal/adapters/coordination`, testado somente contra servidores simulados; ele não está conectado ao bootstrap, não implementa autenticação (exige um `http.Client` autenticado fornecido pelo consumidor) e o serviço Spring ainda não expõe esses endpoints. Comportamento, erros e limitações estão na seção [Cliente HTTP do worker](docs/contracts/extraction-coordination.md#cliente-http-do-worker).
 
 ## Executar localmente com Kubernetes
 
