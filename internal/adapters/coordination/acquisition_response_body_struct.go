@@ -1,0 +1,10 @@
+package coordination
+
+type acquisitionResponseBody struct {
+	Kind           string                `json:"kind"`
+	Job            *extractionJobBody    `json:"job"`
+	Destination    *objectReferenceBody  `json:"destination"`
+	LeaseExpiresAt *string               `json:"leaseExpiresAt"`
+	Result         *extractionResultBody `json:"result"`
+	CompletedAt    *string               `json:"completedAt"`
+}
