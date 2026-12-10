@@ -1,12 +1,12 @@
 # Contrato de coordenação de extrações
 
-Estado: proposta revisável, versão `0.1.0-draft`, 28/11/2026. A elaboração do transporte HTTP foi autorizada; este documento não afirma que o serviço Spring ou um adapter HTTP já existem. Rotas, payloads e códigos ainda serão avaliados antes da implementação. A [especificação OpenAPI 3.1.1](extraction-coordination.openapi.yaml) descreve a representação; este documento descreve as garantias transacionais e de concorrência que um schema não demonstra.
+Estado: proposta revisável, versão `0.1.0-draft`, 28/11/2026. Atualização de 09/12/2026: o worker possui um cliente HTTP isolado para as cinco operações, descrito em [Cliente HTTP do worker](#cliente-http-do-worker), sem ligação ao bootstrap e sem endpoint Spring publicado para validá-lo. Rotas, payloads e códigos continuam revisáveis. A [especificação OpenAPI 3.1.1](extraction-coordination.openapi.yaml) descreve a representação; este documento descreve as garantias transacionais e de concorrência que um schema não demonstra.
 
 O [RFC 0001](../rfcs/0001-extraction-execution.md) continua sendo a referência das responsabilidades. O serviço de negócio é a autoridade dos metadados, das tentativas e do relógio. O worker lê o vídeo, produz e envia o ZIP por suas portas; ele solicita ao serviço o aceite do resultado e não escreve diretamente nas tabelas de negócio. Não há transação distribuída entre banco, armazenamento e broker.
 
 ## Repositórios e serviço Spring
 
-O inventário da organização acessível em 28/11/2026 encontrou somente `framoryx-worker-extract`. Não foi encontrado repositório Spring na organização ou no workspace. Este incremento não cria um novo repositório nem escolhe sua estrutura de build.
+O inventário de 28/11/2026 encontrou somente `framoryx-worker-extract`. Desde então, o serviço de negócio passou a existir em `Framoryx/framoryx-srv-media`, conforme a [seção Contraparte Spring do RFC 0001](../rfcs/0001-extraction-execution.md#contraparte-spring); ele publica uma revisão `0.1.1-draft` deste contrato e ainda não expõe os endpoints de coordenação. A tabela abaixo preserva o registro original.
 
 | Informação | Worker Go | Contraparte Spring |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ O inventário da organização acessível em 28/11/2026 encontrou somente `framo
 | Papel | Orquestrar processamento e manipular os bytes por portas | Autoridade proposta dos metadados de vídeos/ZIPs, jobs e tentativas |
 | Stack | Go, domínio e aplicação independentes de SDKs externos | Spring Framework é escolha do projeto; Java ou Kotlin e respectivas versões ainda precisam ser definidos |
 | Persistência de negócio | Não possui escrita direta nas tabelas da contraparte | Persiste atribuição, estado, resultado e intenção de efeitos duráveis; banco e ferramenta de migração pendentes |
-| HTTP interno | Futuro adapter para `Coordinator` e ciclo de vida | Futuro provedor das cinco operações desta proposta |
+| HTTP interno | Cliente isolado em `internal/adapters/coordination`, não conectado ao runtime | Futuro provedor das cinco operações desta proposta |
 | Situação | Domínio, orquestração com dependências simuladas, observabilidade, Docker e CI existentes | Contrato proposto; sem aplicação, servidor ou endpoint publicado |
 | Infraestrutura | Ambiente local com Grafana LGTM e imagens Linux | Porta, domínio, hospedagem, banco, broker e autenticação ainda não definidos |
 
@@ -116,15 +116,47 @@ Não há `securitySchemes` escolhido no rascunho: isso não aprova acesso anôni
 
 | Contrato | Modelo/porta existentes | Limite atual |
 | --- | --- | --- |
-| `AcquisitionRequest` | `ExecutionRequest{JobID, AcquisitionKey}` / `Coordinator.Acquire` | Nenhum cliente HTTP implementado |
-| `ActiveAssignment.job` e `destination` | `Assignment.Job` e `Assignment.Destination` | `leaseExpiresAt` é metadado novo da proposta; não faz parte da struct atual |
+| `AcquisitionRequest` | `ExecutionRequest{JobID, AcquisitionKey}` / `Coordinator.Acquire` | Cliente HTTP isolado; não usado pelo runtime |
+| `ActiveAssignment.job` e `destination` | `Assignment.Job` e `Assignment.Destination` | `leaseExpiresAt` é validado pelo cliente, mas descartado, pois não faz parte da struct atual |
 | `CompletedExecution.result` | `Assignment.Completed` e `ExecutionOutcome{Result, Confirmed:true}` | `completedAt` permanece sob autoridade remota e não existe no resultado do domínio |
 | `ExtractionJob.jobId` | `ExtractionJob.ID` | Mapeamento explícito; não serializar a struct Go diretamente como contrato público |
 | `startNs`, `endNs`, `frameIntervalNs` | `VideoSegment.Start/End`, `ExtractionOptions.FrameInterval` | Conversão exata para `time.Duration`, sem alteração do domínio |
 | Resultado enviado a `/complete` | `ExtractionResult` / `Coordinator.Complete` | Aceite só depois de resposta válida; perda da resposta mantém `Confirmed=false` |
-| Consulta, renovação e falha | Necessidades do ciclo de vida proposto | Ainda não há métodos dessas operações nas portas nem lógica de lease no executor |
+| Consulta, renovação e falha | Métodos públicos `Lookup`, `Renew` e `Fail` do adapter, com tipos próprios | Fora das portas da aplicação; nenhuma lógica de lease no executor |
 
-Um futuro adapter de `Coordinator` deve mapear os desfechos preservando `ErrAttemptUnavailable`, `ErrAttemptObsolete` e a distinção entre erro de transporte e rejeição durável. As interfaces/lifecycle precisam de uma revisão própria antes de ligar renovação, consulta e falha ao executor. Um adapter HTTP isolado não implementará recuperação distribuída ou todas as cinco operações automaticamente.
+O adapter mapeia os desfechos preservando `ErrAttemptUnavailable`, `ErrAttemptObsolete` e a distinção entre erro de transporte e rejeição durável. As interfaces/lifecycle precisam de uma revisão própria antes de ligar renovação, consulta e falha ao executor. O cliente HTTP isolado não implementa recuperação distribuída, renovação automática nem repetições.
+
+## Cliente HTTP do worker
+
+Estado em 09/12/2026: implementado em `internal/adapters/coordination`, com testes externos em `tests/adapters/coordination` contra `httptest` e transportes simulados. Esses testes verificam o cliente; não são testes ponta a ponta, não usam endpoint Spring, autenticação real ou banco. O cliente não está ligado ao bootstrap, ao executor em execução real ou a um consumidor de mensagens.
+
+| Aspecto | Comportamento implementado |
+| --- | --- |
+| Operações | `Acquire`/`Complete` implementam a porta `Coordinator`; `Lookup`, `Renew` e `Fail` são métodos do próprio adapter com `ExecutionSnapshot`, `Lease`, `FailureReport` e `RecordedFailure` |
+| Configuração | `BaseURL`, `*http.Client`, `RequestTimeout` e `MaxResponseBytes` explícitos e obrigatórios, sem valores de produto embutidos; logger, tracer e meter opcionais |
+| URL base | `https`, ou `http` apenas para IP literal de loopback em laboratório/testes; sem credenciais, query, fragmento, segmentos `.`/`..` ou caminho codificado |
+| Autenticação | Não implementada. O consumidor precisa fornecer um `http.Client` com transporte autenticado; o cliente não inventa credenciais nem envia token no corpo. Sem esse transporte e sem a política de identidade, o cliente não habilita uso em runtime |
+| Redirects e repetições | O `http.Client` fornecido é copiado, sem alteração; a cópia nunca segue redirects, o que também evita reenviar credenciais a outro destino. Não há retry, backoff ou replay automático |
+| Prazo | `RequestTimeout` é aplicado por chamada sem estender prazo menor do chamador; cancelamento e valores do contexto chegam ao transporte |
+| Serialização | DTOs próprios com tags JSON, inteiros `int64` decodificados diretamente (inclusive acima de `2^53`), IDs opacos sem trim, `versionId` vazio omitido e equivalente ao ausente; textos com UTF-8 inválido são rejeitados antes do envio; respostas com bytes inválidos ou escapes Unicode sem par válido também são rejeitadas, evitando alteração silenciosa |
+| Validação de requisição | Regras do domínio (`ExtractionResult.Validate`, `ErrInvalidID`) antes de qualquer chamada |
+| Validação de resposta 200 | Content type `application/json`, limite de bytes, campos desconhecidos, JSON adicional, campos obrigatórios por variante, campos de outra variante, enums, trechos, intervalo por modo, datas RFC 3339, IDs divergentes da solicitação, origem igual ao destino e regras do domínio |
+| Confirmação | `Complete` só devolve `nil` quando `completed` contém exatamente o resultado enviado; `Fail` só devolve sucesso quando a falha registrada repete identidade, código e mensagem; `Renew` exige a mesma tentativa |
+| Erros | `*coordination.Error` com operação, status e `ProblemCode` validado. `errors.Is` reconhece `ErrRejected` (4xx), `ErrOutcomeUncertain` (5xx, rede, timeout, cancelamento, status inesperado ou resposta 200 inválida), `ErrAttemptUnavailable` (409 `attempt_unavailable`/`job_not_eligible`) e `ErrAttemptObsolete` (409 `attempt_obsolete`). `detail` nunca é usado nem incluído no erro |
+| Observabilidade | Um executor central gera span cliente `coordination.<operação>`, log estruturado em português e métricas `framoryx.app.coordination.requests` e `framoryx.app.coordination.duration`, somente com `operation` e `outcome`. 409 é registrado como rejeição em `INFO`; outros 4xx em `WARN`; falhas de integração em `ERROR`. Job/tentativa e os IDs de contexto disponíveis entram nos logs/spans, nunca nas labels das métricas. Não registra payload, `acquisitionKey`, resultado, credenciais ou corpo de erro remoto; detalhes arbitrários do erro de transporte ficam somente na cadeia de causas, não na mensagem formatada nem nos logs/spans do cliente |
+| Propagação | `traceparent`/`tracestate` W3C e `x-correlation-id` pelo `tracecontext.InjectMessage` existente; o propagador global não é alterado. `x-request-id` não é enviado, pois o provedor gera o seu; o valor devolvido entra no log apenas se for UUID v4 |
+
+Um erro com `ErrOutcomeUncertain` não prova rollback nem ausência de commit: o chamador deve reconciliar por consulta ou repetição deliberada da mesma operação, segundo a política de recuperação ainda pendente (D8). `Lookup` nunca autoriza processamento. Perder a resposta de `Renew` não prova extensão do lease.
+
+Limitações conhecidas: `encoding/json` associa nomes de campos sem diferenciar maiúsculas e aceita chaves duplicadas, usando a última; essas variações não são rejeitadas. O prazo de lease devolvido por `Acquire` é validado e descartado pela porta atual. A política de timeout, o limite de resposta, a autenticação, a renovação periódica e a classificação de falhas continuam pendentes de definição antes de qualquer integração.
+
+### Verificação local
+
+Em 09/12/2026 passaram `go test -race -coverpkg=./internal/... -coverprofile=<arquivo-temporário> ./...`, `go vet ./...`, `gofmt` e o gate `scripts/ci/check-coverage.sh`: cobertura total de 96,06% (828/862 statements) e 96,41% no adapter de coordenação (457/474). Os testes usam servidores e transportes temporários, sem endpoint real, provedor de identidade ou APM remoto. Essa evidência não representa execução da CI remota ou integração ponta a ponta.
+
+### Diferenças com a revisão Spring `0.1.1-draft`
+
+A proposta do provedor mantém rotas e schemas desta versão e altera cabeçalhos: aceita `x-journal-id` e `x-session-id`, preserva `x-correlation-id` como string opaca (o worker envia apenas UUID v4), não aceita `x-request-id` do chamador e sempre gera o seu, e remove 409 da consulta. O cliente é compatível com essas regras: não envia `x-request-id`, não modela `journalId`/`sessionId` e trata um eventual 409 na consulta como rejeição sem significado de tentativa.
 
 ## Cenários de aceite para a implementação futura
 
@@ -147,6 +179,6 @@ Validar o OpenAPI e seus exemplos comprova consistência de representação. Con
 
 ## Próximo incremento
 
-Avaliar esta proposta e definir nome/local do repositório Spring, linguagem/build/versões, banco/migrações, identidade interna, política de reserva/recuperação e critérios de falha. Depois, implementar a contraparte com testes transacionais antes do cliente HTTP e do consumidor real. Banco, broker, TTLs e limites operacionais não foram escolhidos por este documento.
+Definir identidade interna e transporte autenticado, valores de timeout e limite de resposta, política de reserva/renovação/recuperação e critérios de falha. Implementar os endpoints na contraparte Spring com testes transacionais e, então, executar o cliente contra ela antes de qualquer ligação ao runtime. Revisar as portas/lifecycle do executor para consulta, renovação e falha, e só depois implementar o consumidor real. Banco, broker, TTLs e limites operacionais não foram escolhidos por este documento.
 
 Referências de representação: [OpenAPI 3.1.1](https://spec.openapis.org/oas/v3.1.1.html), [Problem Details RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) e [JSON/RFC 8259, interoperabilidade numérica](https://www.rfc-editor.org/rfc/rfc8259.html#section-6).
