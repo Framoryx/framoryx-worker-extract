@@ -51,10 +51,74 @@ func TestInvalidAndDuplicateIdentifiers(t *testing.T) {
 	if tracecontext.FromContext(ctx).CorrelationID != "" {
 		t.Fatal("IDs duplicados aceitos")
 	}
-	for _, carrier := range []propagation.MapCarrier{{tracecontext.CorrelationHeader: "inválido"}, {"traceparent": "inválido"}} {
+	for _, carrier := range []propagation.MapCarrier{{tracecontext.CorrelationHeader: "quebra\nlinha"}, {"traceparent": "inválido"}} {
 		ctx := tracecontext.NewAttempt(tracecontext.ExtractMessage(context.Background(), carrier, true))
 		if !tracecontext.ValidID(tracecontext.FromContext(ctx).CorrelationID) || trace.SpanContextFromContext(ctx).IsValid() {
 			t.Fatal("contexto inválido não tratado")
 		}
+	}
+}
+
+func TestTrustedMessagePreservesOpaqueJourneyIdentifiers(t *testing.T) {
+	incoming := propagation.MapCarrier{
+		"x-correlation-id": "  fluxo-á/42  ",
+		"x-journal-id":     "Diário+1",
+		"x-session-id":     "sessão:🚲",
+		"x-request-id":     "id-recebido",
+		"baggage":          "unrelated=metadata",
+	}
+	ctx := tracecontext.NewAttempt(tracecontext.ExtractMessage(context.Background(), incoming, true))
+	ids := tracecontext.FromContext(ctx)
+	if ids.CorrelationID != incoming["x-correlation-id"] || ids.JournalID != incoming["x-journal-id"] ||
+		ids.SessionID != incoming["x-session-id"] || !tracecontext.ValidID(ids.RequestID) {
+		t.Fatalf("contexto da jornada divergente: %+v", ids)
+	}
+	outgoing := propagation.MapCarrier{}
+	tracecontext.InjectMessage(ctx, outgoing)
+	if len(outgoing) != 3 || outgoing["x-correlation-id"] != ids.CorrelationID ||
+		outgoing["x-journal-id"] != ids.JournalID || outgoing["x-session-id"] != ids.SessionID {
+		t.Fatalf("headers de saída inesperados: %v", outgoing)
+	}
+	for _, trusted := range []bool{false, true} {
+		next := tracecontext.NewAttempt(tracecontext.ExtractMessage(ctx, nil, trusted))
+		absent := tracecontext.FromContext(next)
+		if !tracecontext.ValidID(absent.CorrelationID) || ids.RequestID == absent.RequestID ||
+			absent.JournalID != "" || absent.SessionID != "" {
+			t.Fatal("contexto da operação anterior vazou")
+		}
+	}
+	untrusted := tracecontext.FromContext(tracecontext.ExtractMessage(ctx, incoming, false))
+	if untrusted != (tracecontext.Identifiers{}) {
+		t.Fatalf("origem não confiável preservou o contexto customizado: %+v", untrusted)
+	}
+}
+
+func TestMalformedOptionalIdentifiersDoNotDiscardValidSiblings(t *testing.T) {
+	for _, invalid := range []string{"", "\u00a0\u202f", "identificador\x00", "\u0085texto", string([]byte{0xff})} {
+		carrier := propagation.MapCarrier{"x-correlation-id": invalid, "x-journal-id": "válido", "x-session-id": invalid}
+		ctx := tracecontext.NewAttempt(tracecontext.ExtractMessage(context.Background(), carrier, true))
+		ids := tracecontext.FromContext(ctx)
+		if !tracecontext.ValidID(ids.CorrelationID) || ids.JournalID != "válido" || ids.SessionID != "" {
+			t.Errorf("tratamento incorreto de valor inválido %q", invalid)
+		}
+		outgoing := propagation.MapCarrier{}
+		tracecontext.InjectMessage(ctx, outgoing)
+		if _, found := outgoing["x-session-id"]; found {
+			t.Fatal("sessionId inválido foi propagado")
+		}
+	}
+}
+
+func TestRepeatedHeadersAndParentTraceAreIgnoredIndependently(t *testing.T) {
+	header := http.Header{}
+	for range 2 {
+		header.Add("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+		header.Add("x-journal-id", "duplicado")
+	}
+	header.Set("x-session-id", "sessão")
+	ctx := tracecontext.ExtractMessage(context.Background(), propagation.HeaderCarrier(header), true)
+	ids := tracecontext.FromContext(ctx)
+	if trace.SpanContextFromContext(ctx).IsValid() || ids.JournalID != "" || ids.SessionID != "sessão" {
+		t.Fatal("contexto ambíguo aceito ou valor válido descartado")
 	}
 }
