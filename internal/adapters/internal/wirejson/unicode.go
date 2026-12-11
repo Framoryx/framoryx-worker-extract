@@ -1,11 +1,12 @@
-package coordination
+package wirejson
 
 import (
 	"strconv"
 	"unicode/utf8"
 )
 
-func validJSONText(body []byte) bool {
+// ValidText reports whether JSON text preserves Unicode scalar values when decoded.
+func ValidText(body []byte) bool {
 	if !utf8.Valid(body) {
 		return false
 	}
