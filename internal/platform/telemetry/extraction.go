@@ -18,7 +18,7 @@ import (
 // BeginExtraction starts observing one extraction attempt and returns a finish function that records it once.
 func (t *Telemetry) BeginExtraction(ctx context.Context) (context.Context, func(ExtractionResult)) {
 	ctx = tracecontext.NewAttempt(ctx)
-	ctx, span := t.tracer.Start(ctx, "extraction.execute", trace.WithSpanKind(trace.SpanKindConsumer))
+	ctx, span := t.tracer.Start(ctx, "extraction.execute", trace.WithSpanKind(trace.SpanKindConsumer), trace.WithAttributes(tracecontext.Attributes(ctx)...))
 	startedAt := time.Now()
 	t.activeJobs.Add(ctx, 1)
 	slog.DebugContext(ctx, "Extração iniciada", logging.Event("extraction.started"))

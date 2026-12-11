@@ -72,8 +72,8 @@ func (c *Client) observe(ctx context.Context, span trace.Span, operation string,
 	if errors.As(err, &callErr) && callErr.Code != "" {
 		attrs = append(attrs, slog.String("coordination.problem_code", string(callErr.Code)))
 	}
-	if remote := reply.header.Get(requestIDHeader); tracecontext.ValidID(remote) {
-		attrs = append(attrs, slog.String("coordination.remote_request_id", remote))
+	if remote := reply.header.Values(requestIDHeader); len(remote) == 1 && tracecontext.ValidID(remote[0]) {
+		attrs = append(attrs, slog.String("coordination.remote_request_id", remote[0]))
 	}
 	c.report(ctx, span, outcome, reply.status, err, attrs)
 }
