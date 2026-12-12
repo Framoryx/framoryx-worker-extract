@@ -4,7 +4,7 @@ Worker Go para a extração de frames e geração de arquivos ZIP. O repositóri
 
 O executável atual inicializa a observabilidade e aguarda um sinal de encerramento. O consumidor de mensagens e os adapters de processamento, armazenamento e coordenação ainda não estão conectados ao bootstrap. Subir o container não inicia uma extração.
 
-O [contrato de coordenação HTTP/OpenAPI](docs/contracts/extraction-coordination.md) apresenta a proposta de aquisição, consulta, renovação, conclusão e falha com a contraparte Spring. O cliente HTTP do worker existe em `internal/adapters/coordination`, testado somente contra servidores simulados; ele não está conectado ao bootstrap, não implementa autenticação (exige um `http.Client` autenticado fornecido pelo consumidor) e o serviço Spring ainda não expõe esses endpoints. Comportamento, erros e limitações estão na seção [Cliente HTTP do worker](docs/contracts/extraction-coordination.md#cliente-http-do-worker).
+O [contrato de coordenação HTTP/OpenAPI](docs/contracts/extraction-coordination.md) apresenta a proposta de aquisição, consulta, renovação, conclusão e falha com a contraparte Spring. O cliente HTTP do worker existe em `internal/adapters/coordination`, testado contra servidores temporários. O transporte mTLS está em `internal/platform/mtls`, com CA e certificado/chave fornecidos pelo ambiente. O serviço Spring oferece acquire, lookup e renew por habilitação explícita; a integração entre as duas implementações aguarda prova cruzada. A configuração está em [homologação](docs/homologacao.md). Comportamento, erros e limitações estão na seção [Cliente HTTP do worker](docs/contracts/extraction-coordination.md#cliente-http-do-worker).
 
 ## Executar localmente com Kubernetes
 
@@ -99,3 +99,7 @@ O contexto de build é uma lista permitida de `go.mod`, `go.sum`, `cmd/` e `inte
 O LGTM foi escolhido como ferramenta local de desenvolvimento. Este Compose não define implantação, autenticação, retenção ou topologia de produção. Referências: [Grafana LGTM](https://github.com/grafana/docker-otel-lgtm/tree/v0.41.1), [build em múltiplos estágios](https://docs.docker.com/build/building/multi-stage/) e [ordem de inicialização e encerramento do Compose](https://docs.docker.com/compose/how-tos/startup-order/).
 
 Se aparecer `Cannot connect to the Docker daemon`, inicie o runtime Docker e selecione seu contexto antes de subir o ambiente. Se `docker compose` não for reconhecido, instale o plugin Compose pelo procedimento do seu runtime. Somente o cliente `docker` não é suficiente para construir ou executar os containers.
+
+## Preparação de homologação
+
+A CI valida PRs e pushes para `develop` e `main`. A prontidão do serviço e as definições de infraestrutura pendentes estão em [homologação](docs/homologacao.md).
