@@ -1,0 +1,23 @@
+# Configuração de implantação
+
+O arquivo [config.yaml](config.yaml) sobrescreve os valores do chart compartilhado workload, versão 0.1.0, mantido em Framoryx/framoryx-platform. A configuração do worker permanece neste repositório; os manifests reutilizáveis ficam no chart.
+
+## Estado inicial
+
+A implantação está desabilitada. A conta 000000000000, a região do endereço ECR e o digest formado por zeros são marcadores a substituir pelos dados reais e pelo digest de uma imagem aprovada. O destino hml-1 e o namespace framoryx-hml precisam existir e ser autorizados no Argo CD. Esta entrega não provisiona AWS.
+
+O executável inicializa telemetria e aguarda encerramento. Consumo da fila, processamento, armazenamento e coordenação ainda precisam de ligação ao runtime. O Service, as rotas, as probes e o HPA permanecem desabilitados. O worker atual não oferece endpoint HTTP; definir uma probe HTTP fictícia impediria sua operação.
+
+Os recursos reproduzem a referência local existente, suficiente apenas para orientar a configuração da versão atual. Medir CPU, memória e disco temporário com vídeos representativos antes de habilitar processamento ou escala. O prazo de encerramento é 30 segundos; drain, lease e recuperação precisam de validação antes de ligar consumo.
+
+## Preparação do ambiente
+
+Fornecer o endpoint OTLP real no ConfigMap antes da habilitação. O protocolo inicial é http/protobuf. TLS e confiança do coletor precisam seguir a configuração do ambiente. Credenciais e certificados serão fornecidos por referências a Secrets quando o runtime consumir essas integrações.
+
+A identidade mTLS do cliente de coordenação exige arquivos PEM de CA, certificado e chave, além do endpoint HTTPS do mídia. O chart suporta referências de montagem; a aplicação atual ainda precisa receber essa configuração no bootstrap. A ServiceAccount é preparada sem montagem automática de token; autorização AWS e acesso a S3 serão definidos pela plataforma.
+
+## Evolução
+
+Antes de deployment.enabled=true, publicar a versão do chart, atualizar imagem e destino, configurar observabilidade e validar os manifests. A conclusão funcional do processamento e os critérios de HML estão em [homologação](../docs/homologacao.md). O consumidor Amazon MQ requer decisões de ACK, renovação e recuperação antes da ativação.
+
+A CI de configuração usa o workflow compartilhado da plataforma fixado em uma revisão Git. Ao atualizar o chart, atualize a revisão do workflow e platform-ref juntos. Essa validação também renderiza a configuração ativa em memória, mesmo quando a implantação está desabilitada.
