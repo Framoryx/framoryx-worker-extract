@@ -398,6 +398,38 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  local-storage-integration:
+    name: Perfil local e arquivos no container
+    needs: image-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Obter código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Recuperar imagem AMD64 construída
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: imagem-worker-amd64
+      - name: Validar e carregar a imagem exata do teste
+        run: |
+          mkdir -p reports/local-storage
+          sha256sum --check --strict image.tar.sha256 | tee reports/local-storage/ci-image-checksum.txt
+          docker load --input image.tar | tee reports/local-storage/ci-image-load.log
+          docker image inspect --format '{{json .}}' framoryx-worker-extract:local > reports/local-storage/ci-image-inspect.json
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' framoryx-worker-extract:local)" = linux/amd64
+      - name: Verificar perfil local, volume e bytes no container
+        run: python3 scripts/ci/check-compose.py --no-build --local-storage --report-dir reports/local-storage
+      - name: Preservar evidências do ambiente Compose
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: integracao-arquivos-locais
+          path: reports/local-storage
+          if-no-files-found: error
+          retention-days: 7
+
   required-checks:
     name: Verificações internas obrigatórias
     if: always()
@@ -416,6 +448,7 @@ jobs:
       - image-build
       - image-security
       - compose-integration
+      - local-storage-integration
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

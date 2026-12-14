@@ -1,0 +1,7 @@
+services:
+  worker:
+    environment:
+      FRAMORYX_PROFILE: local
+      FRAMORYX_LOCAL_STORAGE_ROOT: /tmp/framoryx
+    tmpfs:
+      - /tmp:uid=65532,gid=65532,mode=0700
