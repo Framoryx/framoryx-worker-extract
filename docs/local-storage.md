@@ -73,3 +73,5 @@ A raiz `/tmp/framoryx` fica dentro do volume `scratch` do chart. O tamanho inici
 Importar um vídeo valida a entrada no armazenamento local e exportar um objeto valida sua leitura. A geração real do ZIP ainda depende do adapter de processamento e da ligação do consumidor ao executor. A habilitação deste perfil prepara os diretórios e o acesso aos arquivos. O bootstrap atual ainda aguarda trabalhos e a execução completa da extração permanece uma etapa de integração.
 
 As gravações preservam referências existentes. Uma repetição com os mesmos bytes é idempotente; conteúdo diferente para a mesma referência deve ser rejeitado. Uma falha de processamento ou de escrita exige verificar o erro, sem considerar um arquivo parcial como resultado concluído.
+
+A CI possui um job separado para iniciar a imagem real com o overlay local, importar/exportar bytes binários e verificar a rejeição de conflito. O teste do executor verifica a geração e leitura de um ZIP usando um processador de teste.
