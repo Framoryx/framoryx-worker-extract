@@ -21,3 +21,7 @@ A identidade mTLS do cliente de coordenação exige arquivos PEM de CA, certific
 Antes de deployment.enabled=true, publicar a versão do chart, atualizar imagem e destino, configurar observabilidade e validar os manifests. A conclusão funcional do processamento e os critérios de HML estão em [homologação](../docs/homologacao.md). O consumidor Amazon MQ requer decisões de ACK, renovação e recuperação antes da ativação.
 
 A CI de configuração usa o workflow compartilhado da plataforma fixado em uma revisão Git. Ao atualizar o chart, atualize a revisão do workflow e platform-ref juntos. Essa validação também renderiza a configuração ativa em memória, mesmo quando a implantação está desabilitada.
+
+## Perfil de armazenamento local
+
+Os valores em [local/config.yaml](local/config.yaml) habilitam `FRAMORYX_PROFILE=local` e definem `/tmp/framoryx` como raiz no volume temporário do chart. A implantação permanece desabilitada e usa imagem/digest de exemplo. A configuração de homologação em `config.yaml` permanece separada. O [guia de armazenamento local](../docs/local-storage.md) detalha o acesso a fontes e ZIPs e a duração dos arquivos.

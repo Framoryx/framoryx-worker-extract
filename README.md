@@ -2,9 +2,13 @@
 
 Worker Go para a extração de frames e geração de arquivos ZIP. O repositório contém o domínio, a orquestração por portas com dependências simuladas, logs JSON e exportadores de métricas e traces por OTLP/HTTP. Os adapters são entregues em incrementos próprios.
 
-O executável atual inicializa a observabilidade e aguarda um sinal de encerramento. O consumidor de mensagens e os adapters de processamento, armazenamento e coordenação ainda não estão conectados ao bootstrap. Subir o container não inicia uma extração.
+O executável atual inicializa a observabilidade e aguarda um sinal de encerramento. O perfil local prepara o armazenamento de vídeos e ZIPs dentro do container. O consumidor de mensagens e os adapters de processamento e coordenação ainda precisam de ligação ao bootstrap. Subir o container não inicia uma extração.
 
 O [contrato de coordenação HTTP/OpenAPI](docs/contracts/extraction-coordination.md) apresenta a proposta de aquisição, consulta, renovação, conclusão e falha com a contraparte Spring. O cliente HTTP do worker existe em `internal/adapters/coordination`, testado contra servidores temporários. O transporte mTLS está em `internal/platform/mtls`, com CA e certificado/chave fornecidos pelo ambiente. O serviço Spring oferece acquire, lookup e renew por habilitação explícita; a integração entre as duas implementações aguarda prova cruzada. A configuração está em [homologação](docs/homologacao.md). Comportamento, erros e limitações estão na seção [Cliente HTTP do worker](docs/contracts/extraction-coordination.md#cliente-http-do-worker).
+
+## Armazenamento local de vídeos e ZIPs
+
+O [guia do perfil local](docs/local-storage.md) descreve as variáveis do perfil, a carga de vídeos e a recuperação de ZIPs pelo executável dentro do container. O Deployment local habilita esse perfil; no Compose, use o overlay `compose.local-storage.yaml`.
 
 ## Executar localmente com Kubernetes
 
