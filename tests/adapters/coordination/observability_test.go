@@ -15,6 +15,7 @@ import (
 	"github.com/Framoryx/framoryx-worker-extract/internal/platform/tracecontext"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -100,7 +101,12 @@ func assertMetricAttributes(t *testing.T, attributes attribute.Set, outcome stri
 
 func TestSuccessfulCallIsTracedMeasuredAndLoggedWithoutPayload(t *testing.T) {
 	observed := newObservedClient(t, jsonReply(activeAcquisitionJSON))
-	ctx := tracecontext.NewAttempt(context.Background())
+	carrier := propagation.MapCarrier{
+		"x-correlation-id": "fluxo/Alpha",
+		"x-journal-id":     "diario:Alpha",
+		"x-session-id":     "sessao+Alpha",
+	}
+	ctx := tracecontext.NewAttempt(tracecontext.ExtractMessage(context.Background(), carrier, true))
 	ids := tracecontext.FromContext(ctx)
 	request := acquisitionRequest()
 	request.AcquisitionKey = "segredo-da-aquisicao"
@@ -115,7 +121,7 @@ func TestSuccessfulCallIsTracedMeasuredAndLoggedWithoutPayload(t *testing.T) {
 	}
 	attributes := attribute.NewSet(span.Attributes()...)
 	for key, want := range map[string]string{"jobId": jobID, "attemptId": attemptID,
-		"requestId": ids.RequestID, "correlationId": ids.CorrelationID} {
+		"requestId": ids.RequestID, "correlationId": ids.CorrelationID, "journalId": ids.JournalID, "sessionId": ids.SessionID} {
 		value, found := attributes.Value(attribute.Key(key))
 		if !found || value.AsString() != want {
 			t.Errorf("atributo de span %s divergente: %v", key, value)
@@ -126,8 +132,10 @@ func TestSuccessfulCallIsTracedMeasuredAndLoggedWithoutPayload(t *testing.T) {
 	if !strings.Contains(traceparent, span.SpanContext().TraceID().String()) || !strings.Contains(traceparent, span.SpanContext().SpanID().String()) {
 		t.Errorf("traceparent não corresponde ao span do cliente: %q", traceparent)
 	}
-	if header.Get("x-correlation-id") != ids.CorrelationID {
-		t.Errorf("correlationId não propagado: %q", header.Get("x-correlation-id"))
+	for name, want := range carrier {
+		if header.Get(name) != want {
+			t.Errorf("cabeçalho %s não propagado: %q", name, header.Get(name))
+		}
 	}
 	if header.Get("x-request-id") != "" {
 		t.Errorf("requestId local enviado como cabeçalho: %q", header.Get("x-request-id"))
@@ -140,7 +148,7 @@ func TestSuccessfulCallIsTracedMeasuredAndLoggedWithoutPayload(t *testing.T) {
 	if entry["coordination.remote_request_id"] != remoteRequestID || entry["traceId"] != span.SpanContext().TraceID().String() {
 		t.Errorf("rastreabilidade ausente do log: %v", entry)
 	}
-	if entry["jobId"] != jobID || entry["attemptId"] != attemptID || entry["requestId"] != ids.RequestID {
+	if entry["jobId"] != jobID || entry["attemptId"] != attemptID || entry["requestId"] != ids.RequestID || entry["journalId"] != ids.JournalID || entry["sessionId"] != ids.SessionID {
 		t.Errorf("identidade da execução ausente do log: %v", entry)
 	}
 	for _, secret := range []string{"segredo-da-aquisicao", "originais", "resultados"} {

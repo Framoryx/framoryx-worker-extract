@@ -1,0 +1,41 @@
+template:
+  version: 0.1.0
+deployment:
+  enabled: false
+  cluster: hml-1
+  namespace: framoryx-hml
+application:
+  name: framoryx-worker-extract
+image:
+  repository: 000000000000.dkr.ecr.us-east-1.amazonaws.com/framoryx-worker-extract
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+replicaCount: 1
+service:
+  enabled: false
+  port: 8080
+configMap:
+  enabled: true
+  data:
+    OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+    OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=hml
+route:
+  enabled: false
+resources:
+  requests:
+    cpu: 100m
+    memory: 64Mi
+  limits:
+    cpu: "1"
+    memory: 256Mi
+probes: {}
+hpa:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 2
+  targetCPUUtilizationPercentage: 70
+serviceAccount:
+  create: true
+  name: ""
+secretRefs: []
+secretMounts: []
+terminationGracePeriodSeconds: 30

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Framoryx/framoryx-worker-extract/internal/adapters/internal/wirejson"
 	"github.com/Framoryx/framoryx-worker-extract/internal/platform/tracecontext"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -31,7 +32,7 @@ func (c *Client) execute(ctx context.Context, operation string, payload, respons
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 	identity := requestAttributes(payload)
-	attributes := append(contextAttributes(ctx), identity...)
+	attributes := append(tracecontext.Attributes(ctx), identity...)
 	ctx, span := c.tracer.Start(ctx, "coordination."+operation,
 		trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attributes...))
 	defer span.End()
@@ -154,7 +155,7 @@ func hasMediaType(header http.Header, expected string) bool {
 }
 
 func decodeStrict(body []byte, target any) error {
-	if !validJSONText(body) {
+	if !wirejson.ValidText(body) {
 		return errMalformedJSON
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))

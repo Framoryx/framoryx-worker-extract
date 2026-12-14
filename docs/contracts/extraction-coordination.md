@@ -182,3 +182,7 @@ Validar o OpenAPI e seus exemplos comprova consistência de representação. Con
 Definir identidade interna e transporte autenticado, valores de timeout e limite de resposta, política de reserva/renovação/recuperação e critérios de falha. Implementar os endpoints na contraparte Spring com testes transacionais e, então, executar o cliente contra ela antes de qualquer ligação ao runtime. Revisar as portas/lifecycle do executor para consulta, renovação e falha, e só depois implementar o consumidor real. Banco, broker, TTLs e limites operacionais não foram escolhidos por este documento.
 
 Referências de representação: [OpenAPI 3.1.1](https://spec.openapis.org/oas/v3.1.1.html), [Problem Details RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) e [JSON/RFC 8259, interoperabilidade numérica](https://www.rfc-editor.org/rfc/rfc8259.html#section-6).
+
+## Atualização de integração — 11/12/2026
+
+O transporte mTLS está disponível no worker e o serviço de mídia implementa acquire, lookup e renew opt-in com identidade por URI SAN do certificado validado. Complete e fail permanecem internos no provedor. CorrelationId aceita IDs opacos válidos e journalId/sessionId são propagados a partir de contexto confiável. RequestId continua local; o cliente HTTP não o envia ao serviço. As descrições anteriores representam a proposta e o inventário de suas respectivas datas. O estado operacional e a prova cruzada pendente estão em [homologação](../homologacao.md).

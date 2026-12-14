@@ -99,12 +99,8 @@ func (h *Handler) canonicalAttrs(ctx context.Context, top *attrLevel) []slog.Att
 	if span := trace.SpanContextFromContext(ctx); span.IsValid() {
 		fields = append(fields, slog.String(traceIDKey, span.TraceID().String()), slog.String(spanIDKey, span.SpanID().String()))
 	}
-	ids := tracecontext.FromContext(ctx)
-	if ids.CorrelationID != "" {
-		fields = append(fields, slog.String(correlationIDKey, ids.CorrelationID))
-	}
-	if ids.RequestID != "" {
-		fields = append(fields, slog.String(requestIDKey, ids.RequestID))
+	for _, id := range tracecontext.Attributes(ctx) {
+		fields = append(fields, slog.String(string(id.Key), id.Value.AsString()))
 	}
 	return fields
 }

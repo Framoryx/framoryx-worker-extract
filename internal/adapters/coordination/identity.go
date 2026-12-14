@@ -1,9 +1,6 @@
 package coordination
 
 import (
-	"context"
-
-	"github.com/Framoryx/framoryx-worker-extract/internal/platform/tracecontext"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -24,18 +21,6 @@ func requestAttributes(payload any) []attribute.KeyValue {
 	fields := []attribute.KeyValue{attribute.String("jobId", jobID)}
 	if attemptID != "" {
 		fields = append(fields, attribute.String("attemptId", attemptID))
-	}
-	return fields
-}
-
-func contextAttributes(ctx context.Context) []attribute.KeyValue {
-	ids := tracecontext.FromContext(ctx)
-	var fields []attribute.KeyValue
-	if tracecontext.ValidID(ids.RequestID) {
-		fields = append(fields, attribute.String("requestId", ids.RequestID))
-	}
-	if tracecontext.ValidID(ids.CorrelationID) {
-		fields = append(fields, attribute.String("correlationId", ids.CorrelationID))
 	}
 	return fields
 }
