@@ -24,6 +24,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -31,6 +32,10 @@ spec:
           image: framoryx-worker-extract:kind
           imagePullPolicy: Never
           env:
+            - name: FRAMORYX_PROFILE
+              value: local
+            - name: FRAMORYX_LOCAL_STORAGE_ROOT
+              value: /tmp/framoryx
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://grafana:4318
             - name: OTEL_EXPORTER_OTLP_PROTOCOL
@@ -39,6 +44,9 @@ spec:
               value: "5000"
             - name: OTEL_RESOURCE_ATTRIBUTES
               value: deployment.environment.name=local-kind
+          volumeMounts:
+            - name: worker-temp
+              mountPath: /tmp
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -52,3 +60,7 @@ spec:
             limits:
               cpu: "1"
               memory: 256Mi
+
+      volumes:
+        - name: worker-temp
+          emptyDir: {}

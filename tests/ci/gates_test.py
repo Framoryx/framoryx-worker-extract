@@ -85,6 +85,25 @@ class ComposeGateTests(unittest.TestCase):
                 self.assertEqual(COMPOSE.finish_validation(["docker", "compose", "--project-name", "framoryx-validation-test"], Path(directory), 0), 1)
 
 
+class LocalStorageGateTests(unittest.TestCase):
+    def test_binary_round_trip_and_conflict_are_required(self):
+        payload = bytes(range(256)) * 4
+        for exported, conflict_code, succeeds in [(payload, 1, True), (b"alterado", 1, False), (payload, 0, False)]:
+            with self.subTest(exported=exported[:8], conflict_code=conflict_code):
+                replies = [
+                    subprocess.CompletedProcess([], 0, b"", b""),
+                    subprocess.CompletedProcess([], 0, exported, b""),
+                    subprocess.CompletedProcess([], conflict_code, b"", b""),
+                ]
+                with patch.object(COMPOSE.subprocess, "run", side_effect=replies) as execute:
+                    if succeeds:
+                        COMPOSE.check_local_storage(["docker", "compose"])
+                        self.assertEqual(execute.call_args_list[0].kwargs["input"], payload)
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            COMPOSE.check_local_storage(["docker", "compose"])
+
+
 class LogRecordTests(unittest.TestCase):
     def test_shared_log_schema_rejects_invalid_fields(self):
         valid = {"@timestamp": "2026-12-05T12:00:00.123456789Z", "level": "INFO", "message": "Worker iniciado", "service.name": "framoryx-worker-extract", "schema.version": 1, "event": "worker.started", "event.outcome": "success"}

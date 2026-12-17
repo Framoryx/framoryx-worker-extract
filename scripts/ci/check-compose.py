@@ -212,7 +212,24 @@ def save_diagnostics(compose, directory):
         (directory / name).write_text(output, encoding="utf-8")
 
 
-def validate_environment(compose, no_build):
+def check_local_storage(compose):
+    invocation = [*compose, "exec", "-T", "worker",
+                  "/usr/local/bin/framoryx-worker-extract", "local-storage"]
+    identity = ["--bucket", "local-validation", "--key", "sample.mp4", "--version", "v1"]
+    payload = bytes(range(256)) * 4
+    imported = subprocess.run([*invocation, "import-source", *identity], input=payload,
+                              capture_output=True, timeout=30, check=False)
+    require(imported.returncode == 0 and imported.stdout == b"", "Importação local falhou.")
+    exported = subprocess.run([*invocation, "get-source", *identity],
+                              capture_output=True, timeout=30, check=False)
+    require(exported.returncode == 0 and exported.stdout == payload, "Bytes locais não foram preservados.")
+    conflict = subprocess.run([*invocation, "import-source", *identity], input=b"conflito",
+                              capture_output=True, timeout=30, check=False)
+    require(conflict.returncode != 0, "Armazenamento local sobrescreveu a origem.")
+    print("Perfil local e volume temporário verificados com importação/exportação binária.", flush=True)
+
+
+def validate_environment(compose, no_build, local_storage=False):
     command(*compose, "config", "--quiet")
     build_option = "--no-build" if no_build else "--build"
     command(*compose, "up", "--detach", "--wait", "--wait-timeout", "240", build_option, timeout=900)
@@ -221,6 +238,8 @@ def validate_environment(compose, no_build):
     eventually(lambda: request_json(grafana + "/api/health").get("database") == "ok", "Grafana pronto para consultas.")
     eventually(lambda: bootstrap_ready(compose), "Bootstrap e permissões do worker verificados.")
     check_ingestion(grafana, otlp)
+    if local_storage:
+        check_local_storage(compose)
     stop_worker(compose)
     check_persistence(compose, grafana)
 
@@ -235,16 +254,20 @@ def bootstrap_ready(compose):
 
 def main():
     parser = argparse.ArgumentParser(description="Validar o ambiente Compose em um projeto isolado e descartável.")
+    parser.add_argument("--local-storage", action="store_true", help="Validar o perfil e volume locais.")
     parser.add_argument("--no-build", action="store_true", help="Usar a imagem local já construída e analisada.")
     parser.add_argument("--report-dir", type=Path, help="Diretório para preservar os diagnósticos.")
     options = parser.parse_args()
     directory = options.report_dir or Path(tempfile.mkdtemp(prefix="framoryx-compose-"))
     directory.mkdir(parents=True, exist_ok=True)
     project = "framoryx-validation-" + uuid.uuid4().hex[:12]
-    compose = ["docker", "compose", "--project-name", project]
+    compose = ["docker", "compose"]
+    if options.local_storage:
+        compose += ["-f", "compose.yaml", "-f", "compose.local-storage.yaml"]
+    compose += ["--project-name", project]
     status = 0
     try:
-        validate_environment(compose, options.no_build)
+        validate_environment(compose, options.no_build, options.local_storage)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"Validação Compose reprovada: {error}", file=sys.stderr)
         if isinstance(error, subprocess.CalledProcessError):
