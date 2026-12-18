@@ -64,7 +64,7 @@ O overlay monta `/tmp` em `tmpfs` com UID/GID 65532. Seu conteúdo consome memó
 
 ## Configuração pelo chart compartilhado
 
-O arquivo [deploy/local/config.yaml](../deploy/local/config.yaml) contém os valores locais para o chart `workload` 0.1.0. Ele mantém a implantação desabilitada e imagem/digest de exemplo. Substitua a imagem pelo digest válido, registre o cluster/destino e forneça os componentes locais antes de habilitar a implantação. Esse arquivo é separado da configuração de homologação em `deploy/config.yaml`.
+O arquivo [deploy/local/config.yaml](../deploy/local/config.yaml) contém os valores locais para o chart `workload` 0.2.0. Ele mantém a implantação desabilitada e imagem/digest de exemplo. Substitua a imagem pelo digest válido, registre o cluster/destino e forneça os componentes locais antes de habilitar a implantação. Esse arquivo é separado da configuração de homologação em `deploy/config.yaml`.
 
 A raiz `/tmp/framoryx` fica dentro do volume `scratch` do chart. O tamanho inicial de 1 GiB é uma configuração técnica do volume, ajustável em `scratch.sizeLimit`. CPU, memória e disco precisam ser medidos com os vídeos usados no teste; esses valores não definem limites do produto.
 
@@ -75,3 +75,6 @@ Importar um vídeo valida a entrada no armazenamento local e exportar um objeto 
 As gravações preservam referências existentes. Uma repetição com os mesmos bytes é idempotente; conteúdo diferente para a mesma referência deve ser rejeitado. Uma falha de processamento ou de escrita exige verificar o erro, sem considerar um arquivo parcial como resultado concluído.
 
 A CI possui um job separado para iniciar a imagem real com o overlay local, importar/exportar bytes binários e verificar a rejeição de conflito. O teste do executor verifica a geração e leitura de um ZIP usando um processador de teste.
+
+
+O chart 0.2.0 permite declarar ephemeral-storage e agendamento. No arquivo local, o worker pede 1 GiB de disco temporário e limita o total a 2 GiB, com scratch limitado a 1 GiB. NodeSelector e tolerations permanecem vazios. Esses recursos de disco se aplicam ao emptyDir em disco do Kubernetes; o tmpfs do overlay Compose consome memória.
