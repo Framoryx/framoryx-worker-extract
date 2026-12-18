@@ -96,7 +96,7 @@ docker compose down --volumes
 docker build --tag framoryx-worker-extract:local .
 ```
 
-O Dockerfile compila com Go `1.26.11`, em estágio separado, e produz um binário Linux sem CGO. O ambiente suporta `linux/amd64` e `linux/arm64`, escolhidos pelo build. A imagem final usa `scratch`, inclui certificados de autoridades certificadoras e executa como `65532:65532`. O processo recebe sinais diretamente pelo entrypoint. Não há shell ou FFmpeg nessa imagem; o adapter de processamento ainda depende de uma implementação futura.
+O Dockerfile compila com Go `1.26.12`, em estágio separado, e produz um binário Linux sem CGO. O ambiente suporta `linux/amd64` e `linux/arm64`, escolhidos pelo build. A imagem final usa `scratch`, inclui certificados de autoridades certificadoras e executa como `65532:65532`. O processo recebe sinais diretamente pelo entrypoint. Não há shell ou FFmpeg nessa imagem; o adapter de processamento ainda depende de uma implementação futura.
 
 O contexto de build é uma lista permitida de `go.mod`, `go.sum`, `cmd/` e `internal/`, além dos próprios arquivos de build. O Compose executa o worker com filesystem somente leitura, sem capabilities e sem permissão para elevar privilégios. As imagens de build e observabilidade têm versões e digests fixados; atualizar a versão exige atualizar também o digest. O LGTM mantém o usuário padrão do fornecedor para inicializar o volume `/data`.
 

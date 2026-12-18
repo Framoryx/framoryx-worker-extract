@@ -1,6 +1,6 @@
 # Configuração de implantação
 
-O arquivo [config.yaml](config.yaml) sobrescreve os valores do chart compartilhado workload, versão 0.1.0, mantido em Framoryx/framoryx-platform. A configuração do worker permanece neste repositório; os manifests reutilizáveis ficam no chart.
+O arquivo [config.yaml](config.yaml) sobrescreve os valores do chart compartilhado workload, versão 0.2.0, mantido em Framoryx/framoryx-platform. A configuração do worker permanece neste repositório; os manifests reutilizáveis ficam no chart.
 
 ## Estado inicial
 
@@ -25,3 +25,12 @@ A CI de configuração usa o workflow compartilhado da plataforma fixado em uma 
 ## Perfil de armazenamento local
 
 Os valores em [local/config.yaml](local/config.yaml) habilitam `FRAMORYX_PROFILE=local` e definem `/tmp/framoryx` como raiz no volume temporário do chart. A implantação permanece desabilitada e usa imagem/digest de exemplo. A configuração de homologação em `config.yaml` permanece separada. O [guia de armazenamento local](../docs/local-storage.md) detalha o acesso a fontes e ZIPs e a duração dos arquivos.
+
+
+## Agendamento e disco temporário
+
+A configuração HML seleciona os nós com framoryx.io/workload=extraction e tolera o taint correspondente NoSchedule. O Terraform inicialmente mantém esse grupo com zero nós; habilitar o workload exige capacidade disponível nesse grupo. A configuração local mantém nodeSelector vazio e tolerations vazias para funcionar sem pool dedicado.
+
+Requests de ephemeral-storage usam 1 GiB e limits usam 2 GiB. O volume scratch tem limite de 1 GiB, deixando parte do limite total para logs e camada gravável. Esses valores iniciais são propostas para medição, sem alterar limites de produto. O esgotamento de disco pode provocar eviction e perda de arquivos temporários do pod.
+
+A atualização para o chart 0.2.0 requer atualizar a revisão fixa do workflow compartilhado em conjunto. A imagem continua ilustrativa e deployment.enabled permanece false.
