@@ -1,5 +1,5 @@
 template:
-  version: 0.1.0
+  version: 0.2.0
 deployment:
   enabled: false
   cluster: hml-1
@@ -24,9 +24,11 @@ resources:
   requests:
     cpu: 100m
     memory: 64Mi
+    ephemeral-storage: 1Gi
   limits:
     cpu: "1"
     memory: 256Mi
+    ephemeral-storage: 2Gi
 probes: {}
 hpa:
   enabled: false
@@ -39,3 +41,13 @@ serviceAccount:
 secretRefs: []
 secretMounts: []
 terminationGracePeriodSeconds: 30
+nodeSelector:
+  framoryx.io/workload: extraction
+tolerations:
+  - key: framoryx.io/workload
+    operator: Equal
+    value: extraction
+    effect: NoSchedule
+scratch:
+  mountPath: /tmp
+  sizeLimit: 1Gi

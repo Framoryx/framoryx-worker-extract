@@ -15,13 +15,13 @@ permissions:
 jobs:
   validate:
     name: Validar configuração com o chart compartilhado
-    uses: Framoryx/framoryx-platform/.github/workflows/validate-config.yml@37f7bedc664484807d69000d7860c384adb45566
+    uses: Framoryx/framoryx-platform/.github/workflows/validate-config.yml@af991e56cf973df121da9f25234514f0a527b89c
     with:
-      platform-ref: 37f7bedc664484807d69000d7860c384adb45566
+      platform-ref: af991e56cf973df121da9f25234514f0a527b89c
 
   validate-local:
     name: Validar configuração local com o chart compartilhado
-    uses: Framoryx/framoryx-platform/.github/workflows/validate-config.yml@37f7bedc664484807d69000d7860c384adb45566
+    uses: Framoryx/framoryx-platform/.github/workflows/validate-config.yml@af991e56cf973df121da9f25234514f0a527b89c
     with:
-      platform-ref: 37f7bedc664484807d69000d7860c384adb45566
+      platform-ref: af991e56cf973df121da9f25234514f0a527b89c
       config-path: deploy/local/config.yaml
