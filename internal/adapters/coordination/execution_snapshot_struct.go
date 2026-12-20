@@ -10,4 +10,5 @@ type ExecutionSnapshot struct {
 	AttemptID      string
 	LeaseExpiresAt time.Time
 	Completion     *Completion
+	Failure        *RecordedFailure
 }

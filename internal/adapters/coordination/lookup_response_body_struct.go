@@ -7,4 +7,6 @@ type lookupResponseBody struct {
 	LeaseExpiresAt *string               `json:"leaseExpiresAt"`
 	Result         *extractionResultBody `json:"result"`
 	CompletedAt    *string               `json:"completedAt"`
+	Failure        *failureReportBody    `json:"failure"`
+	RecordedAt     *string               `json:"recordedAt"`
 }

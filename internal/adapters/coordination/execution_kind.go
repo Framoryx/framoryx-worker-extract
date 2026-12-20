@@ -11,3 +11,6 @@ const ExecutionActive ExecutionKind = "active"
 
 // ExecutionCompleted reports a durably accepted result.
 const ExecutionCompleted ExecutionKind = "completed"
+
+// ExecutionFailed reports a durably recorded terminal failure.
+const ExecutionFailed ExecutionKind = "failed"

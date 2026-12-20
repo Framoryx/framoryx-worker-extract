@@ -1,6 +1,6 @@
 # Contrato de coordenação de extrações
 
-Estado: proposta revisável, versão `0.1.0-draft`, 28/11/2026. Atualização de 09/12/2026: o worker possui um cliente HTTP isolado para as cinco operações, descrito em [Cliente HTTP do worker](#cliente-http-do-worker), sem ligação ao bootstrap e sem endpoint Spring publicado para validá-lo. Rotas, payloads e códigos continuam revisáveis. A [especificação OpenAPI 3.1.1](extraction-coordination.openapi.yaml) descreve a representação; este documento descreve as garantias transacionais e de concorrência que um schema não demonstra.
+Estado em 20/12/2026: revisão `0.2.0-draft`, com `failed` em acquire/lookup, renovação supervisionada e desfechos HTTP opt-in no serviço de mídia. O [guia integrado](../consumo-local.md) descreve a composição local; as seções datadas preservam a evolução do contrato. A autoridade dos metadados e do relógio permanece no serviço de mídia.
 
 O [RFC 0001](../rfcs/0001-extraction-execution.md) continua sendo a referência das responsabilidades. O serviço de negócio é a autoridade dos metadados, das tentativas e do relógio. O worker lê o vídeo, produz e envia o ZIP por suas portas; ele solicita ao serviço o aceite do resultado e não escreve diretamente nas tabelas de negócio. Não há transação distribuída entre banco, armazenamento e broker.
 
@@ -186,3 +186,12 @@ Referências de representação: [OpenAPI 3.1.1](https://spec.openapis.org/oas/v
 ## Atualização de integração — 11/12/2026
 
 O transporte mTLS está disponível no worker e o serviço de mídia implementa acquire, lookup e renew opt-in com identidade por URI SAN do certificado validado. Complete e fail permanecem internos no provedor. CorrelationId aceita IDs opacos válidos e journalId/sessionId são propagados a partir de contexto confiável. RequestId continua local; o cliente HTTP não o envia ao serviço. As descrições anteriores representam a proposta e o inventário de suas respectivas datas. O estado operacional e a prova cruzada pendente estão em [homologação](../homologacao.md).
+
+
+## Consumo supervisionado — revisão 0.2.0-draft
+
+`coordination.Supervisor` preserva o lease no `Reserve` e adapta as cinco operações à porta da aplicação. O cliente legado `Acquire` continua compatível com o executor isolado; o consumidor usa a reserva completa. Falha durável tem a representação `{kind: "failed", jobId, attemptId, failure: {code, message}, recordedAt}` em acquire e lookup; a resposta da operação fail mantém seu formato anterior, sem kind. Campos de estados incompatíveis são rejeitados.
+
+A aplicação aceita um ACK somente com conclusão ou falha reconhecida pelo serviço. Respostas HTTP incertas são reconciliadas com o mesmo conteúdo, sem repetir processamento ou sobrescrever objeto. O runtime fornece transporte mTLS com CA e identidade explícitas; requestId é novo por entrega, e correlationId/journalId/sessionId e W3C são propagados pelo contexto confiável.
+
+D7 e D8 foram confirmados: ACK após desfecho durável e nova tentativa automática após lease expirado, sob limite explícito no serviço. Uma chave de aquisição aleatória identifica a entrega corrente, sem ser chave de autorização nem derivar do messageId. O aceite técnico não comprova disponibilidade física do ZIP para download. Consulte a [ADR](../adrs/0001-consumo-supervisionado.md).

@@ -8,6 +8,9 @@ import (
 )
 
 func (b acquisitionResponseBody) assignment(jobID string) (application.Assignment, error) {
+	if b.JobID != nil || b.AttemptID != nil || b.Failure != nil || b.RecordedAt != nil {
+		return application.Assignment{}, errUnexpectedField
+	}
 	switch ExecutionKind(b.Kind) {
 	case ExecutionActive:
 		return b.activeAssignment(jobID)
@@ -60,6 +63,12 @@ func (b acquisitionResponseBody) completedAssignment(jobID string) (application.
 }
 
 func (b lookupResponseBody) snapshot(jobID string) (ExecutionSnapshot, error) {
+	if ExecutionKind(b.Kind) == ExecutionFailed {
+		return b.failedSnapshot(jobID)
+	}
+	if b.Failure != nil || b.RecordedAt != nil {
+		return ExecutionSnapshot{}, errUnexpectedField
+	}
 	switch ExecutionKind(b.Kind) {
 	case ExecutionUnassigned:
 		if b.AttemptID != nil || b.LeaseExpiresAt != nil || b.Result != nil || b.CompletedAt != nil {
