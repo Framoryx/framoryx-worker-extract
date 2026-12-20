@@ -15,9 +15,14 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/framoryx-worker-extract ./cmd
 
-FROM scratch AS runtime
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS runtime
 
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+RUN apk add --no-cache ffmpeg=9.1-r0 \
+    && test -s /etc/ssl/certs/ca-certificates.crt \
+    && /usr/bin/ffmpeg -hide_banner -version \
+    && /usr/bin/ffprobe -hide_banner -version
+
+COPY --chmod=0444 THIRD_PARTY_NOTICES.md /usr/share/doc/framoryx-worker-extract/THIRD_PARTY_NOTICES.md
 COPY --from=build --chmod=0555 /out/framoryx-worker-extract /usr/local/bin/framoryx-worker-extract
 
 USER 65532:65532

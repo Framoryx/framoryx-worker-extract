@@ -1,6 +1,7 @@
 **
 !Dockerfile
 !.dockerignore
+!THIRD_PARTY_NOTICES.md
 !go.mod
 !go.sum
 !cmd/
