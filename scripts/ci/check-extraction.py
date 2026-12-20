@@ -51,7 +51,7 @@ class Interrupted(BaseException):
 
 
 def run_process(command, input_bytes=None, timeout=COMMAND_TIMEOUT):
-    return subprocess.run(command, input=input_bytes, capture_output=True, timeout=timeout, check=False)
+    return subprocess.run(command, input=b"" if input_bytes is None else input_bytes, capture_output=True, timeout=timeout, check=False)
 
 
 def text(data):

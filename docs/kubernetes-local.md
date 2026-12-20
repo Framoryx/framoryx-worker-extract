@@ -79,7 +79,7 @@ A criação explícita do namespace permite validar os demais objetos com dry-ru
 | Deployment `grafana` | Executar a mesma imagem LGTM fixada no Compose |
 | Service `grafana` | Expor Grafana/OTLP somente dentro do cluster |
 
-O worker não recebe Service porque não oferece porta HTTP. Não há probes artificiais: a imagem é `scratch`, sem shell, e não existe endpoint de health do consumidor. O estado `Ready` do pod indica somente que o container iniciou; não comprova consumidor conectado ou processamento disponível.
+O worker não recebe Service porque não oferece porta HTTP. Não há probes artificiais: o worker ainda não expõe endpoint de saúde nem consumidor conectado, e não existe endpoint de health do consumidor. O estado `Ready` do pod indica somente que o container iniciou; não comprova consumidor conectado ou processamento disponível.
 
 O worker roda com UID/GID 65532, filesystem de imagem somente leitura, capabilities removidas, seccomp padrão e sem token de service account. O volume temporário montado em `/tmp` é gravável e recebe `fsGroup: 65532`. O Deployment habilita `FRAMORYX_PROFILE=local` e usa `/tmp/framoryx` como raiz para fontes e ZIPs. O volume permanece em reinícios do container no mesmo pod e é descartado com a remoção ou recriação do pod. O prazo de término é de 20 segundos, compatível com os 10 segundos que o bootstrap atual reserva para finalizar a telemetria. A estratégia `Recreate` evita sobreposição durante uma atualização deste Deployment de uma réplica; ela não substitui idempotência e coordenação de tentativas.
 

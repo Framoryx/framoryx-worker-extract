@@ -51,7 +51,7 @@ def main():
     try:
         check_report(args.report, args.require_ffmpeg)
     except (OSError, ValueError) as error:
-        print(f"Verificação de evidência Go reprovada: {error}", file=sys.stderr)
+        print(f"Verificação de evidência do scanner reprovada: {error}", file=sys.stderr)
         return 1
     print("Evidência de binário Go e versão da biblioteca padrão confirmada.")
     if args.require_ffmpeg:
