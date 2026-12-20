@@ -4,26 +4,38 @@ import (
 	"context"
 
 	application "github.com/Framoryx/framoryx-worker-extract/internal/application/extraction"
+	"github.com/Framoryx/framoryx-worker-extract/internal/application/processing"
 	domain "github.com/Framoryx/framoryx-worker-extract/internal/domain/extraction"
 )
 
 // Acquire reserves or recognizes an attempt; an accepted result is returned in Assignment.Completed.
 // The validated lease expiration is not part of Assignment and is discarded.
 func (c *Client) Acquire(ctx context.Context, request application.ExecutionRequest) (application.Assignment, error) {
-	if err := requireIdentifiers(request.JobID, request.AcquisitionKey); err != nil {
-		return application.Assignment{}, err
-	}
-	payload := acquisitionRequestBody{JobID: request.JobID, AcquisitionKey: request.AcquisitionKey}
-	var response acquisitionResponseBody
-	var assignment application.Assignment
-	err := c.execute(ctx, operationAcquire, payload, &response, func() (err error) {
-		assignment, err = response.assignment(request.JobID)
-		return err
-	})
+	reservation, err := c.reserve(ctx, request)
 	if err != nil {
 		return application.Assignment{}, err
 	}
-	return assignment, nil
+	if reservation.Failure != nil {
+		return application.Assignment{}, application.ErrAttemptUnavailable
+	}
+	return reservation.Assignment, nil
+}
+
+func (c *Client) reserve(ctx context.Context, request application.ExecutionRequest) (processing.Reservation, error) {
+	if err := requireIdentifiers(request.JobID, request.AcquisitionKey); err != nil {
+		return processing.Reservation{}, err
+	}
+	payload := acquisitionRequestBody{JobID: request.JobID, AcquisitionKey: request.AcquisitionKey}
+	var response acquisitionResponseBody
+	var reservation processing.Reservation
+	err := c.execute(ctx, operationAcquire, payload, &response, func() (err error) {
+		reservation, err = response.reservation(request.JobID)
+		return err
+	})
+	if err != nil {
+		return processing.Reservation{}, err
+	}
+	return reservation, nil
 }
 
 // Complete returns nil only after the service confirms exactly the submitted result.
