@@ -10,6 +10,7 @@ packages="busybox busybox-binsh ssl_client"
 archive_url="https://gitlab.alpinelinux.org/api/v4/projects/alpine%2Faports/repository/archive.tar.gz?sha=${aports_commit}&path=main/busybox"
 builder=builder
 builder_home=/home/builder
+key_directory="$builder_home/.config/abuild"
 
 fail() {
   printf '%s\n' "$1" >&2
@@ -48,7 +49,7 @@ grep -qx 'pkgrel=13' "$recipe/APKBUILD" || fail "Revisão inesperada na receita.
 chown -R "$builder:$builder" "$builder_home"
 
 su -l "$builder" -c 'abuild-keygen -a -n'
-public_keys="$(find "$builder_home/.abuild" -maxdepth 1 -type f -name '*.rsa.pub')"
+public_keys="$(find "$key_directory" -maxdepth 1 -type f -name '*.rsa.pub')"
 [ "$(printf '%s\n' "$public_keys" | grep -c .)" = 1 ] || fail "Esperada exatamente uma chave pública efêmera."
 install -m 0644 "$public_keys" /etc/apk/keys/
 
@@ -64,7 +65,7 @@ for package in $packages; do
 done
 install -m 0444 "$public_keys" "$output/keys/"
 
-find "$builder_home/.abuild" -maxdepth 1 -type f -name '*.rsa' -exec rm -f {} +
+find "$key_directory" -maxdepth 1 -type f -name '*.rsa' -exec rm -f {} +
 if grep -rqs 'PRIVATE KEY' "$output"; then
   fail "Material de chave privada encontrado na saída."
 fi
