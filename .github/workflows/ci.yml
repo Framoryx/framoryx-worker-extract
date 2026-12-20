@@ -117,6 +117,90 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  broker-integration:
+    name: Consumo RabbitMQ real, confirmação e quarentena
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Obter código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Preparar Go do projeto
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Validar ACK, redelivery e quarentena com broker isolado
+        run: bash scripts/ci/check-broker.sh
+      - name: Garantir remoção dos containers próprios
+        if: always()
+        run: |
+          run="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          containers="$(docker ps -aq --filter label=framoryx.validation=broker --filter "label=framoryx.ci-run=$run")"
+          for container in $containers; do docker rm --force --volumes "$container"; done
+          test -z "$(docker ps -aq --filter label=framoryx.validation=broker --filter "label=framoryx.ci-run=$run")"
+
+  coordinated-integration:
+    name: Jornada real com mídia, mTLS, PostgreSQL, RabbitMQ e ZIP
+    needs: [build, ffmpeg-integration]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Obter código do worker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Obter contraparte de mídia compatível por revisão imutável
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Framoryx/framoryx-srv-media
+          ref: a9b5c1a5b5c6c5403b72bf95f519e292686302f0
+          path: .integration/media
+          persist-credentials: false
+      - name: Preparar Java da contraparte
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Construir serviço de mídia real
+        working-directory: .integration/media
+        run: ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process bootJar
+      - name: Recuperar executável exato do worker
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: binario-worker
+          path: ${{ runner.temp }}/worker
+      - name: Recuperar FFmpeg e ffprobe verificados
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ferramentas-ffmpeg
+          path: ${{ runner.temp }}/ffmpeg/bin
+      - name: Validar fluxo, duplicatas, quarentena e recuperação com limpeza
+        run: |
+          chmod +x "$RUNNER_TEMP/worker/framoryx-worker-extract" "$RUNNER_TEMP/ffmpeg/bin/ffmpeg" "$RUNNER_TEMP/ffmpeg/bin/ffprobe"
+          python3 scripts/ci/check-coordinated-flow.py \
+            --media-jar "$GITHUB_WORKSPACE/.integration/media/build/libs/framoryx-srv-media-0.0.1-SNAPSHOT.jar" \
+            --worker "$RUNNER_TEMP/worker/framoryx-worker-extract" \
+            --ffmpeg "$RUNNER_TEMP/ffmpeg/bin/ffmpeg" --ffprobe "$RUNNER_TEMP/ffmpeg/bin/ffprobe" \
+            --report-dir "$RUNNER_TEMP/coordinated-report"
+      - name: Garantir remoção dos containers desta execução
+        if: always()
+        run: |
+          run="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          containers="$(docker ps -aq --filter label=framoryx.validation.coordinated --filter "label=framoryx.ci-run=$run")"
+          for container in $containers; do docker rm --force --volumes "$container"; done
+          test -z "$(docker ps -aq --filter label=framoryx.validation.coordinated --filter "label=framoryx.ci-run=$run")"
+      - name: Preservar logs sem credenciais nem material de PKI
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: jornada-coordenada
+          path: ${{ runner.temp }}/coordinated-report/*.log
+          if-no-files-found: warn
+          retention-days: 7
+
   tests:
     name: Testes e concorrência
     needs: ffmpeg-integration
@@ -579,6 +663,8 @@ jobs:
       - static-analysis
       - tests
       - ffmpeg-integration
+      - broker-integration
+      - coordinated-integration
       - coverage
       - build
       - secrets
