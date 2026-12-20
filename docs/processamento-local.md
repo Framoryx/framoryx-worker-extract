@@ -1,6 +1,6 @@
 # Processamento real de vídeo
 
-O adapter de FFmpeg implementa `ArchiveProcessor`, preservando o domínio e a porta existentes. O comando `local-extract` já aciona o processador no perfil local; a imagem final ainda não contém FFmpeg. Não representa integração Spring/RabbitMQ/S3.
+O adapter de FFmpeg implementa `ArchiveProcessor`, preservando o domínio e a porta existentes. O comando `local-extract` já aciona o processador no perfil local; a imagem final inclui FFmpeg e ffprobe pelo pacote Alpine fixado. Não representa integração Spring/RabbitMQ/S3.
 
 ## Contrato
 
@@ -54,9 +54,9 @@ O script compila ferramentas isoladas, sem instalar globalmente. A versão, o ch
 
 ### Quando testar no Kubernetes
 
-1. Adapter e testes reais: concluídos; sem FFmpeg na imagem final, ainda não permite extrair por `kubectl exec`.
+1. Adapter e testes reais: disponíveis com seleção temporal e erros definidos acima.
 2. Comando local: disponível como `local-extract` no host, com importação → processamento → armazenamento → recuperação do ZIP usando o perfil local, sem alterar status no serviço Spring. Veja o [guia de execução](local-storage.md#extração-manual-no-host).
-3. Imagem com FFmpeg e prova read-only/nonroot: depois deste incremento será possível testar manualmente vídeo → ZIP no cluster local, usando a mesma imagem e os manifests locais atualizados. Os comandos serão documentados e validados nessa entrega.
+3. Imagem com FFmpeg e prova read-only/nonroot: o smoke em container e o laboratório kind estão na CI. Veja os comandos no [guia Kubernetes](kubernetes-local.md), incluindo encerramento automático e extração de vídeo próprio no pod.
 
 A jornada completa de solicitação no Spring → RabbitMQ → worker → status/ZIP exige ainda ligar consumo e coordenação e validar reentrega/recuperação. A prova manual de extração no pod não substitui essa integração.
 

@@ -1,6 +1,6 @@
 # Framoryx Worker Extract
 
-Worker Go para a extração de frames e geração de arquivos ZIP. O repositório contém o domínio, a orquestração por portas com dependências simuladas, logs JSON e exportadores de métricas e traces por OTLP/HTTP. O adapter FFmpeg/ffprobe processa vídeos reais pela porta de processamento; o comando `local-extract` o utiliza no perfil local. A inclusão das ferramentas na imagem de execução é o próximo incremento.
+Worker Go para a extração de frames e geração de arquivos ZIP. O repositório contém o domínio, a orquestração por portas com dependências simuladas, logs JSON e exportadores de métricas e traces por OTLP/HTTP. O adapter FFmpeg/ffprobe processa vídeos reais pela porta de processamento; o comando `local-extract` o utiliza no perfil local. A imagem inclui FFmpeg e ffprobe para execução manual no container e no Kubernetes local.
 
 O executável atual inicializa a observabilidade e aguarda um sinal de encerramento. O perfil local prepara o armazenamento de vídeos e ZIPs dentro do container. O comando `local-extract` processa uma origem importada e salva o ZIP localmente quando FFmpeg/ffprobe estão disponíveis. O consumidor de mensagens e a coordenação ainda precisam de ligação ao bootstrap. Subir o container não inicia uma extração.
 
@@ -98,7 +98,7 @@ docker compose down --volumes
 docker build --tag framoryx-worker-extract:local .
 ```
 
-O Dockerfile compila com Go `1.26.12`, em estágio separado, e produz um binário Linux sem CGO. O ambiente suporta `linux/amd64` e `linux/arm64`, escolhidos pelo build. A imagem final usa `scratch`, inclui certificados de autoridades certificadoras e executa como `65532:65532`. O processo recebe sinais diretamente pelo entrypoint. Não há shell ou FFmpeg nessa imagem. O adapter de processamento já existe, mas depende das ferramentas externas e é acessível pelo comando `local-extract` quando as ferramentas externas estão disponíveis. A imagem com essas ferramentas será entregue no próximo incremento.
+O Dockerfile compila com Go `1.26.12`, em estágio separado, e produz um binário Linux sem CGO. A imagem final usa Alpine `3.25.1` por digest e o pacote `ffmpeg=9.1-r0`, incluindo ffprobe, bibliotecas e certificados da base. Executa como `65532:65532`, recebe sinais diretamente pelo entrypoint e suporta Linux amd64/arm64 com builds nativos. O runtime agora possui shell BusyBox; o perfil local executa `local-extract` com as ferramentas no PATH. As [referências de componentes de terceiros](THIRD_PARTY_NOTICES.md) acompanham a imagem.
 
 O contexto de build é uma lista permitida de `go.mod`, `go.sum`, `cmd/` e `internal/`, além dos próprios arquivos de build. O Compose executa o worker com filesystem somente leitura, sem capabilities e sem permissão para elevar privilégios. As imagens de build e observabilidade têm versões e digests fixados; atualizar a versão exige atualizar também o digest. O LGTM mantém o usuário padrão do fornecedor para inicializar o volume `/data`.
 
@@ -109,3 +109,6 @@ Se aparecer `Cannot connect to the Docker daemon`, inicie o runtime Docker e sel
 ## Preparação de homologação
 
 A CI valida PRs e pushes para `develop` e `main`. A prontidão do serviço e as definições de infraestrutura pendentes estão em [homologação](docs/homologacao.md).
+
+
+Para validar a imagem sem manter containers ou pods ativos, execute o [smoke com encerramento automático](docs/kubernetes-local.md#validar-com-encerramento-automático). A prova manual no pod está no mesmo guia; não equivale à integração serviço de mídia–RabbitMQ–worker.

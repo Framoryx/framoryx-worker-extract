@@ -1,6 +1,6 @@
 # Kubernetes local com kind
 
-Este ambiente executa o bootstrap atual do worker em um cluster kind dedicado, com uma réplica e Grafana LGTM. O worker inicializa logs, métricas e traces e aguarda encerramento; ainda não consome mensagens nem extrai vídeos. O perfil local prepara diretórios temporários para vídeos e ZIPs; consulte o [guia de armazenamento local](local-storage.md). KEDA, autoscaling, RabbitMQ, serviço Spring e infraestrutura de nuvem ficam nas etapas de integração.
+Este ambiente executa o bootstrap atual do worker em um cluster kind dedicado, com uma réplica e Grafana LGTM. O worker inicializa logs, métricas e traces e aguarda encerramento. O comando `local-extract` permite extrair frames e gerar ZIPs manualmente no pod; o consumo de mensagens ainda não está ligado ao bootstrap. O perfil local prepara diretórios temporários para vídeos e ZIPs; consulte o [guia de armazenamento local](local-storage.md). KEDA, autoscaling, RabbitMQ, serviço Spring e infraestrutura de nuvem ficam nas etapas de integração.
 
 ## Pré-requisitos
 
@@ -22,6 +22,22 @@ kubectl version --client
 Use o mesmo daemon em todas as etapas: build, criação do kind e carregamento da imagem. Se o socket padrão não estiver ativo, selecione um contexto Docker válido ou defina `DOCKER_HOST` para o socket do runtime que você já utiliza. Não é necessário alterar o contexto global. Em Colima, `colima status --profile <perfil>` informa o socket.
 
 Se um helper de credenciais estiver ausente, corrija sua instalação/configuração antes do pull. Não apague credenciais ou o arquivo Docker global. Para imagens públicas, uma configuração Docker temporária vazia é uma alternativa, desde que o plugin Buildx também esteja acessível nessa configuração. O erro `unknown command: buildx` precisa ser resolvido antes da construção.
+
+## Validar com encerramento automático
+
+Na raiz do repositório, com Docker acessível:
+
+```sh
+docker buildx build --load -t framoryx-worker-extract:local .
+python3 scripts/ci/check-extraction.py --backend docker --image framoryx-worker-extract:local
+bash scripts/ci/check-kind-extraction.sh framoryx-worker-extract:local
+```
+
+A primeira verificação cria e remove um container isolado, sem portas, com rede desabilitada, usuário 65532, raiz somente leitura e `/tmp` temporário. A segunda cria um cluster kind com nome aleatório e kubeconfig dedicado, carrega a imagem exata, valida os manifests no API server, aguarda os pods e executa importação → extração → recuperação do ZIP. As duas verificam PNG/JPEG, amostragem, todos os frames, recibos, preservação da origem, conflito e falhas sem publicação.
+
+O validador kind remove o próprio cluster ao concluir, falhar ou receber interrupção tratável, e confere ausência dos nós. Não altera o kubeconfig global, não reutiliza clusters preexistentes e não inicia Docker/Colima. Na CI há uma segunda etapa obrigatória de limpeza. O código de saída deve ser zero para considerar a prova aprovada; falha de limpeza também reprova o teste. Esse fluxo usa vídeo sintético e não deixa um laboratório permanente para inspeção posterior.
+
+Os builds e o smoke do container executam nativamente em amd64 e arm64 na CI; a prova Kubernetes usa um runner amd64. A mesma imagem pode ser construída para o daemon ARM64 do host, sem emulação quando o build é nativo. Imagens e relatórios de scan são ligados ao mesmo checksum de artefato.
 
 ## Criar cluster e imagem
 
@@ -67,7 +83,35 @@ O worker não recebe Service porque não oferece porta HTTP. Não há probes art
 
 O worker roda com UID/GID 65532, filesystem de imagem somente leitura, capabilities removidas, seccomp padrão e sem token de service account. O volume temporário montado em `/tmp` é gravável e recebe `fsGroup: 65532`. O Deployment habilita `FRAMORYX_PROFILE=local` e usa `/tmp/framoryx` como raiz para fontes e ZIPs. O volume permanece em reinícios do container no mesmo pod e é descartado com a remoção ou recriação do pod. O prazo de término é de 20 segundos, compatível com os 10 segundos que o bootstrap atual reserva para finalizar a telemetria. A estratégia `Recreate` evita sobreposição durante uma atualização deste Deployment de uma réplica; ela não substitui idempotência e coordenação de tentativas.
 
-Requests/limits são valores de desenvolvimento para o bootstrap e para o backend LGTM. Precisam de nova medição quando o processamento real for conectado; não representam limites de vídeo ou capacidade de produção.
+Requests/limits são valores iniciais de desenvolvimento para o bootstrap, a extração manual e o LGTM. O worker tem scratch limitado a 1 GiB e requests/limits de ephemeral-storage de 1/2 GiB; meça memória, CPU e pico de disco com seus vídeos antes de ampliar os testes. Não representam limites do produto ou capacidade de produção.
+
+## Extrair um vídeo próprio no pod
+
+No laboratório manual criado acima, após o rollout, escolha um vídeo com pelo menos dois segundos de conteúdo e um destino novo para cada execução:
+
+```sh
+POD="$(kubectl --context kind-framoryx-worker-local -n framoryx-worker get pods \
+  -l app.kubernetes.io/name=framoryx-worker-extract -o 'jsonpath={.items[0].metadata.name}')"
+
+kubectl --context kind-framoryx-worker-local -n framoryx-worker exec -i "$POD" -c worker -- \
+  /usr/local/bin/framoryx-worker-extract local-storage import-source \
+  --bucket videos-local --key originals/video-1.mp4 < ./video-1.mp4
+
+kubectl --context kind-framoryx-worker-local -n framoryx-worker exec "$POD" -c worker -- \
+  /usr/local/bin/framoryx-worker-extract local-extract \
+  --source-bucket videos-local --source-key originals/video-1.mp4 \
+  --archive-bucket archives-local --archive-key manual/execution-1.zip \
+  --mode sampling --frame-interval 500ms --image-format png --segment 0s:2s \
+  --workspace /tmp --max-input-bytes 67108864 --max-frames 100 --timeout 30s
+
+kubectl --context kind-framoryx-worker-local -n framoryx-worker exec "$POD" -c worker -- \
+  /usr/local/bin/framoryx-worker-extract local-storage get-archive \
+  --bucket archives-local --key manual/execution-1.zip > ./execution-1.zip
+```
+
+Confira o código de saída e o recibo antes de usar o ZIP. As ferramentas `/usr/bin/ffmpeg` e `/usr/bin/ffprobe` já estão na imagem e no PATH. Os valores de bytes, frames, prazo e volume são configurações operacionais iniciais, não limites do produto. O [guia do perfil local](local-storage.md) explica versões, conflitos e falhas após o armazenamento.
+
+Essa é uma execução manual completa de vídeo → ZIP. Não cria job/attempt nem atualiza status no serviço Spring. O bootstrap do Deployment permanece aguardando trabalho; executar o comando não liga um consumidor RabbitMQ. Guarde o ZIP no host e encerre o laboratório ao terminar.
 
 ## Acessar Grafana e OTLP
 
@@ -117,8 +161,10 @@ kind delete cluster --name framoryx-worker-local --kubeconfig "$KUBECONFIG"
 
 Esses comandos removem somente o namespace e o cluster dedicados. Não use limpeza global de containers, imagens, volumes ou kubeconfigs. O kubeconfig dedicado pode ser descartado depois; preserve arquivos de outros ambientes.
 
-## Estado da validação
+## Evidências e limites
 
-Em 07/12/2026, o Kustomize renderizou os manifests, o nó kind alcançou `Ready` e a versão inicial dos objetos passou por `kubectl apply --dry-run=server`. A configuração final, incluindo o filesystem somente leitura do backend, foi renderizada novamente e verificada pelo Trivy; sua validação no servidor e em execução ainda precisa ser repetida. A validação de execução dos pods não foi concluída: o disco do host esgotou durante os pulls/build e o Docker passou a reportar erros de I/O. Não foram comprovados rollout completo, ingestão OTLP, acesso Grafana ou encerramento do worker neste cluster. O cluster de teste foi removido e o Docker recuperado, preservando imagens/volume preexistentes. Libere espaço e valide esses passos antes de considerar o ambiente operacional.
+A CI separa os builds e scans das imagens amd64/arm64, o smoke de extração no container de cada arquitetura e o laboratório kind com validação no API server e teardown. Consulte o resultado da revisão exata no GitHub; um manifest renderizado sozinho não comprova execução do fluxo.
 
-Referências: [kind: criação, imagens e kubeconfig](https://kind.sigs.k8s.io/docs/user/quick-start/), [imagens oficiais do kind 0.31.0](https://github.com/kubernetes-sigs/kind/releases/tag/v0.31.0), [Kustomize no kubectl](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/) e [compatibilidade de versões do kubectl](https://kubernetes.io/releases/version-skew-policy/#kubectl).
+A prova kind cobre rollout, segurança do pod e vídeo → ZIP por `kubectl exec`, seguida da remoção do cluster. Ela não configura coleta automática de logs no Loki, não comprova a jornada Spring/RabbitMQ nem substitui validação de carga. O job Compose existente cobre ingestão OTLP/Grafana separadamente. O teste em CI não significa que o daemon Docker esteja disponível no host do desenvolvedor.
+
+Para testes automatizados, prefira o validador com encerramento automático. No laboratório manual, interrompa todos os port-forwards com Ctrl+C e execute a seção de encerramento antes de terminar. Não use limpeza global ou pare recursos de outros ambientes.
