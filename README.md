@@ -8,6 +8,8 @@ O [contrato de coordenação HTTP/OpenAPI](docs/contracts/extraction-coordinatio
 
 O [guia de processamento real](docs/processamento-local.md) descreve seleção temporal, formatos, limites operacionais e os próximos critérios para validação em container e Kubernetes.
 
+Use `make help` para os comandos de desenvolvimento. `make local-test MEDIA_DIR=/caminho/framoryx-srv-media` prepara e valida a jornada coordenada com encerramento automático; `make kind-test` constrói a imagem e valida a extração manual no kind. `make test` e `make vet` executam as verificações Go. O Docker deve estar ativo; os alvos não iniciam Colima nem mantêm um laboratório permanente.
+
 ## Armazenamento local de vídeos e ZIPs
 
 O [guia do perfil local](docs/local-storage.md) descreve as variáveis do perfil, a carga de vídeos e a recuperação de ZIPs pelo executável dentro do container. O Deployment local habilita esse perfil; no Compose, use o overlay `compose.local-storage.yaml`.

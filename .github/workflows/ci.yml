@@ -132,7 +132,7 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
       - name: Validar ACK, redelivery e quarentena com broker isolado
-        run: bash scripts/ci/check-broker.sh
+        run: make broker-test
       - name: Garantir remoção dos containers próprios
         if: always()
         run: |
@@ -180,11 +180,11 @@ jobs:
       - name: Validar fluxo, duplicatas, quarentena e recuperação com limpeza
         run: |
           chmod +x "$RUNNER_TEMP/worker/framoryx-worker-extract" "$RUNNER_TEMP/ffmpeg/bin/ffmpeg" "$RUNNER_TEMP/ffmpeg/bin/ffprobe"
-          python3 scripts/ci/check-coordinated-flow.py \
-            --media-jar "$GITHUB_WORKSPACE/.integration/media/build/libs/framoryx-srv-media-0.0.1-SNAPSHOT.jar" \
-            --worker "$RUNNER_TEMP/worker/framoryx-worker-extract" \
-            --ffmpeg "$RUNNER_TEMP/ffmpeg/bin/ffmpeg" --ffprobe "$RUNNER_TEMP/ffmpeg/bin/ffprobe" \
-            --report-dir "$RUNNER_TEMP/coordinated-report"
+          make local-check \
+            MEDIA_DIR="$GITHUB_WORKSPACE/.integration/media" \
+            WORKER_BIN="$RUNNER_TEMP/worker/framoryx-worker-extract" \
+            FFMPEG_PREFIX="$RUNNER_TEMP/ffmpeg" \
+            REPORT_DIR="$RUNNER_TEMP/coordinated-report"
       - name: Garantir remoção dos containers desta execução
         if: always()
         run: |

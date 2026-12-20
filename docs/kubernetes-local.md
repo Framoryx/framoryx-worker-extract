@@ -1,6 +1,6 @@
 # Kubernetes local com kind
 
-Este ambiente executa o bootstrap atual do worker em um cluster kind dedicado, com uma réplica e Grafana LGTM. O worker inicializa logs, métricas e traces e aguarda encerramento. O comando `local-extract` permite extrair frames e gerar ZIPs manualmente no pod; o consumo de mensagens ainda não está ligado ao bootstrap. O perfil local prepara diretórios temporários para vídeos e ZIPs; consulte o [guia de armazenamento local](local-storage.md). KEDA, autoscaling, RabbitMQ, serviço Spring e infraestrutura de nuvem ficam nas etapas de integração.
+Este ambiente executa o bootstrap atual do worker em um cluster kind dedicado, com uma réplica e Grafana LGTM. O worker inicializa logs, métricas e traces e aguarda encerramento. O comando `local-extract` permite extrair frames e gerar ZIPs manualmente no pod; estes manifests mantêm o consumidor de mensagens desligado. O perfil local prepara diretórios temporários para vídeos e ZIPs; consulte o [guia de armazenamento local](local-storage.md). A [jornada coordenada](consumo-local.md) já existe com Docker e processos host; sua configuração completa no kind, KEDA, autoscaling e infraestrutura de nuvem ficam nas etapas de integração.
 
 ## Pré-requisitos
 
@@ -26,6 +26,14 @@ Se um helper de credenciais estiver ausente, corrija sua instalação/configura�
 ## Validar com encerramento automático
 
 Na raiz do repositório, com Docker acessível:
+
+```sh
+make kind-test
+```
+
+O alvo verifica as ferramentas, constrói a imagem e chama o laboratório isolado com encerramento automático. Use `IMAGE` para mudar a tag e `REPORT_DIR` para os diagnósticos. Ele não inicia Docker/Colima. Para somente construir a imagem, use `make image`. Essa validação cobre a extração manual no worker, sem instalar serviço de mídia, PostgreSQL ou RabbitMQ no cluster.
+
+Os comandos diretos continuam disponíveis:
 
 ```sh
 docker buildx build --load -t framoryx-worker-extract:local .

@@ -6,6 +6,28 @@ O bootstrap pode consumir avisos reais do RabbitMQ, adquirir uma tentativa no se
 
 Requisitos: Docker ativo, Go do projeto, Java 25 com keytool, OpenSSL, Python 3 e FFmpeg/ffprobe 9.1. O script não inicia Docker nem altera os contextos globais. Os dois repositórios precisam conter a revisão compatível do contrato `0.2.0-draft`.
 
+Com o serviço de mídia clonado, o Makefile prepara o binário, o JAR e as ferramentas antes de executar a prova:
+
+```sh
+make help
+make doctor
+make local-test MEDIA_DIR=/caminho/framoryx-srv-media
+```
+
+Se Java 25 não estiver no PATH, informe `JAVA_HOME=/caminho/jdk-25` ao chamar make. `MEDIA_DIR` aceita caminho relativo ou absoluto; por padrão usa o repositório irmão `../framoryx-srv-media`. `LAB_DIR` usa `/tmp/framoryx-worker-lab` para os artefatos do worker, sem escrever binários no repositório. O JAR permanece no diretório de build do serviço de mídia.
+
+O alvo `ffmpeg` reutiliza FFmpeg/ffprobe 9.1 em `FFMPEG_PREFIX` ou compila a versão fixada pelo script existente. A primeira compilação requer compilador C, make e as ferramentas indicadas em `scripts/ci/build-ffmpeg.sh`. Para reutilizar as ferramentas já preparadas:
+
+```sh
+make local-test MEDIA_DIR=../framoryx-srv-media FFMPEG_PREFIX=/caminho/ffmpeg-9.1
+```
+
+`make local-check` executa somente a prova com os artefatos existentes. Os parâmetros `WORKER_BIN`, `MEDIA_JAR`, `FFMPEG_PREFIX` e `REPORT_DIR` permitem usar os mesmos comandos na CI. `make test` executa a suíte Go com race e FFmpeg obrigatório; `make vet` faz a análise estática e `make broker-test` valida o consumidor com um broker temporário.
+
+Os alvos de teste encerram os recursos que criam por meio dos scripts existentes. Não há alvo para manter serviços em segundo plano, apagar volumes ou executar prune global. Binários, ferramentas compiladas, imagens e relatórios são preservados para reutilização e inspeção. O Makefile não inicia Docker/Colima; selecione seu daemon antes da execução. O fluxo coordenado continua usando Docker e processos host. `make kind-test` valida a extração manual no kind, conforme o [guia Kubernetes](kubernetes-local.md).
+
+Os comandos diretos equivalentes continuam disponíveis:
+
 No serviço de mídia, gere o JAR:
 
 ```sh
