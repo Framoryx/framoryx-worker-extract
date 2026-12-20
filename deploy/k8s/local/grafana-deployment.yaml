@@ -36,6 +36,8 @@ spec:
               value: "true"
             - name: ENABLE_OBI
               value: "false"
+            - name: ENABLE_LOGS_TEMPO
+              value: "true"
             - name: LGTM_SHUTDOWN_TIMEOUT_SECONDS
               value: "10"
             - name: LOKI_EXTRA_ARGS
