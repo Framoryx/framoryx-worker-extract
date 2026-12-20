@@ -1,10 +1,12 @@
 # Framoryx Worker Extract
 
-Worker Go para a extração de frames e geração de arquivos ZIP. O repositório contém o domínio, a orquestração por portas com dependências simuladas, logs JSON e exportadores de métricas e traces por OTLP/HTTP. Os adapters são entregues em incrementos próprios.
+Worker Go para a extração de frames e geração de arquivos ZIP. O repositório contém o domínio, a orquestração por portas com dependências simuladas, logs JSON e exportadores de métricas e traces por OTLP/HTTP. O adapter FFmpeg/ffprobe processa vídeos reais pela porta de processamento; sua ligação ao comando local e à imagem de execução ocorre nos próximos incrementos.
 
 O executável atual inicializa a observabilidade e aguarda um sinal de encerramento. O perfil local prepara o armazenamento de vídeos e ZIPs dentro do container. O consumidor de mensagens e os adapters de processamento e coordenação ainda precisam de ligação ao bootstrap. Subir o container não inicia uma extração.
 
 O [contrato de coordenação HTTP/OpenAPI](docs/contracts/extraction-coordination.md) apresenta a proposta de aquisição, consulta, renovação, conclusão e falha com a contraparte Spring. O cliente HTTP do worker existe em `internal/adapters/coordination`, testado contra servidores temporários. O transporte mTLS está em `internal/platform/mtls`, com CA e certificado/chave fornecidos pelo ambiente. O serviço Spring oferece acquire, lookup e renew por habilitação explícita; a integração entre as duas implementações aguarda prova cruzada. A configuração está em [homologação](docs/homologacao.md). Comportamento, erros e limitações estão na seção [Cliente HTTP do worker](docs/contracts/extraction-coordination.md#cliente-http-do-worker).
+
+O [guia de processamento real](docs/processamento-local.md) descreve seleção temporal, formatos, limites operacionais e os próximos critérios para validação em container e Kubernetes.
 
 ## Armazenamento local de vídeos e ZIPs
 
@@ -96,7 +98,7 @@ docker compose down --volumes
 docker build --tag framoryx-worker-extract:local .
 ```
 
-O Dockerfile compila com Go `1.26.12`, em estágio separado, e produz um binário Linux sem CGO. O ambiente suporta `linux/amd64` e `linux/arm64`, escolhidos pelo build. A imagem final usa `scratch`, inclui certificados de autoridades certificadoras e executa como `65532:65532`. O processo recebe sinais diretamente pelo entrypoint. Não há shell ou FFmpeg nessa imagem; o adapter de processamento ainda depende de uma implementação futura.
+O Dockerfile compila com Go `1.26.12`, em estágio separado, e produz um binário Linux sem CGO. O ambiente suporta `linux/amd64` e `linux/arm64`, escolhidos pelo build. A imagem final usa `scratch`, inclui certificados de autoridades certificadoras e executa como `65532:65532`. O processo recebe sinais diretamente pelo entrypoint. Não há shell ou FFmpeg nessa imagem. O adapter de processamento já existe, mas depende das ferramentas externas e ainda não está ligado ao executável ou incluído nessa imagem.
 
 O contexto de build é uma lista permitida de `go.mod`, `go.sum`, `cmd/` e `internal/`, além dos próprios arquivos de build. O Compose executa o worker com filesystem somente leitura, sem capabilities e sem permissão para elevar privilégios. As imagens de build e observabilidade têm versões e digests fixados; atualizar a versão exige atualizar também o digest. O LGTM mantém o usuário padrão do fornecedor para inicializar o volume `/data`.
 
