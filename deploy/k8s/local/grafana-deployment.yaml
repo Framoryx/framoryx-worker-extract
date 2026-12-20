@@ -76,6 +76,9 @@ spec:
           volumeMounts:
             - name: grafana-data
               mountPath: /data
+            - name: grafana-data
+              mountPath: /var/tempo
+              subPath: tempo-runtime
             - name: grafana-tmp
               mountPath: /tmp
       volumes:

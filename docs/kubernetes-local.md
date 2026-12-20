@@ -135,7 +135,7 @@ Os logs JSON ficam no stdout do pod. Este ambiente não encaminha automaticament
 
 ## Dados locais
 
-O LGTM usa filesystem raiz somente leitura, com volumes `emptyDir` em `/data` (2 GiB) e `/tmp` (128 MiB). WAL, compactação e regras temporárias do Loki são direcionados a `/data/loki` por `LOKI_EXTRA_ARGS`; os scripts oficiais usam `/tmp` para prontidão e temporários. Os dados são descartáveis: recriar o pod, remover o namespace ou excluir o cluster perde métricas, traces, dashboards e configurações locais. Isso difere do volume persistente do Compose. Nenhum dado de vídeo ou ZIP é armazenado aqui.
+O LGTM usa filesystem raiz somente leitura, com volumes `emptyDir` em `/data` (2 GiB) e `/tmp` (128 MiB). O diretório padrão `/var/tempo` também recebe um subdiretório do volume de dados para WAL e arquivos internos do Tempo 3, compartilhando o limite de 2 GiB. WAL, compactação e regras temporárias do Loki são direcionados a `/data/loki` por `LOKI_EXTRA_ARGS`; os scripts oficiais usam `/tmp` para prontidão e temporários. O log do Tempo está habilitado para diagnosticar falhas de inicialização. Os dados são descartáveis: recriar o pod, remover o namespace ou excluir o cluster perde métricas, traces, dashboards e configurações locais. Isso difere do volume persistente do Compose. Nenhum dado de vídeo ou ZIP é armazenado aqui.
 
 ## Atualizar o worker
 
