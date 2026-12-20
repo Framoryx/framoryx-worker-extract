@@ -7,6 +7,6 @@ import (
 
 type leaseGuard struct {
 	stop context.CancelFunc
-	done chan struct{}
+	done chan signal
 	lost atomic.Bool
 }

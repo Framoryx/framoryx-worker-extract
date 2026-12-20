@@ -7,7 +7,7 @@ import (
 
 func (h *Handler) supervise(parent context.Context, cancelWork context.CancelFunc, reservation Reservation) *leaseGuard {
 	ctx, stop := context.WithCancel(parent)
-	guard := &leaseGuard{stop: stop, done: make(chan struct{})}
+	guard := &leaseGuard{stop: stop, done: make(chan signal)}
 	job := reservation.Assignment.Job
 	go func() {
 		defer close(guard.done)

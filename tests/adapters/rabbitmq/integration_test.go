@@ -48,7 +48,7 @@ func TestBrokerSettlement(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			called := make(chan struct{})
+			called := make(chan signal)
 			c := config()
 			c.URL = url
 			c.AllowInsecureLocal = true
