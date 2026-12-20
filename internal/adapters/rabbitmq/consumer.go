@@ -52,7 +52,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 	session, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer func() { connection.CloseDeadline(time.Now().Add(c.config.DialTimeout)) }()
-	stopped := make(chan struct{})
+	stopped := make(chan signal)
 	closed := connection.NotifyClose(make(chan *amqp.Error, 1))
 	go func() {
 		defer close(stopped)
@@ -69,7 +69,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 		return ErrBroker
 	}
 	channelClosed := channel.NotifyClose(make(chan *amqp.Error, 1))
-	channelWatcherDone := make(chan struct{})
+	channelWatcherDone := make(chan signal)
 	go func() {
 		defer close(channelWatcherDone)
 		select {

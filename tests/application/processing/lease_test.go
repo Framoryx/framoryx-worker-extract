@@ -10,7 +10,7 @@ import (
 
 func TestRootCancellationLeavesDeliveryUnsettled(t *testing.T) {
 	s := fixture()
-	started := make(chan struct{})
+	started := make(chan signal)
 	s.processFn = func(ctx context.Context) error { close(started); <-ctx.Done(); return ctx.Err() }
 	ctx, cancel := context.WithCancel(deadline(t))
 	defer cancel()
@@ -40,8 +40,8 @@ func TestRenewalFailureCancelsProcessingAndDoesNotRecordFailure(t *testing.T) {
 	for _, kind := range []string{"indisponível", "prazo inválido"} {
 		t.Run(kind, func(t *testing.T) {
 			s := fixture()
-			started := make(chan struct{})
-			stopped := make(chan struct{})
+			started := make(chan signal)
+			stopped := make(chan signal)
 			s.processFn = func(ctx context.Context) error { close(started); <-ctx.Done(); close(stopped); return ctx.Err() }
 			s.renewFn = func(ctx context.Context) (time.Time, error) {
 				select {
@@ -72,7 +72,7 @@ func TestRenewalFailureCancelsProcessingAndDoesNotRecordFailure(t *testing.T) {
 
 func TestRenewalKeepsLongProcessingAuthorized(t *testing.T) {
 	s := fixture()
-	renewed := make(chan struct{})
+	renewed := make(chan signal)
 	s.renewFn = func(context.Context) (time.Time, error) {
 		select {
 		case <-renewed:
