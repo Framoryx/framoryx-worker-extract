@@ -27,7 +27,7 @@ esac
 . /etc/os-release
 [ "${ID:-}" = alpine ] && [ "${VERSION_ID:-}" = "$alpine_version" ] || fail "O build exige Alpine $alpine_version."
 
-apk add --no-cache alpine-sdk curl
+apk add --no-cache alpine-sdk curl tzdata
 
 addgroup -S abuild 2>/dev/null || true
 adduser -D -s /bin/sh "$builder"
@@ -53,12 +53,12 @@ public_keys="$(find "$key_directory" -maxdepth 1 -type f -name '*.rsa.pub')"
 [ "$(printf '%s\n' "$public_keys" | grep -c .)" = 1 ] || fail "Esperada exatamente uma chave pública efêmera."
 install -m 0644 "$public_keys" /etc/apk/keys/
 
-su -l "$builder" -c "cd '$recipe' && abuild -r"
-
-repository="$builder_home/packages/main/$(apk --print-arch)"
+repository="$builder_home/packages"
+su -l "$builder" -c "cd '$recipe' && abuild -r -P '$repository'"
 mkdir -p "$output/packages" "$output/keys"
 for package in $packages; do
-  file="$repository/$package-$package_version.apk"
+  file="$(find "$repository" -type f -name "$package-$package_version.apk")"
+  [ "$(printf '%s\n' "$file" | grep -c .)" = 1 ] || fail "Pacote ausente ou duplicado: $package-$package_version.apk"
   [ -s "$file" ] || fail "Pacote não gerado: $package-$package_version.apk"
   apk verify "$file"
   install -m 0444 "$file" "$output/packages/"
