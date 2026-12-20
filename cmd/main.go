@@ -12,6 +12,7 @@ import (
 	"github.com/Framoryx/framoryx-worker-extract/internal/platform/localextraction"
 	"github.com/Framoryx/framoryx-worker-extract/internal/platform/localfiles"
 	"github.com/Framoryx/framoryx-worker-extract/internal/platform/logging"
+	"github.com/Framoryx/framoryx-worker-extract/internal/platform/processing"
 	"github.com/Framoryx/framoryx-worker-extract/internal/platform/storageprofile"
 	"github.com/Framoryx/framoryx-worker-extract/internal/platform/telemetry"
 	"github.com/Framoryx/framoryx-worker-extract/internal/platform/tracecontext"
@@ -59,16 +60,16 @@ func run(ctx context.Context) error {
 		)
 		return err
 	}
-	slog.InfoContext(ctx, "Worker iniciado; rastreabilidade inicializada e consumidor de mensagens ainda não configurado",
+	slog.InfoContext(ctx, "Worker iniciado; rastreabilidade inicializada",
 		logging.Event("worker.started"),
 		slog.String("profile", storage.Profile),
 		logging.Outcome(logging.OutcomeSuccess),
 	)
-	<-ctx.Done()
+	runErr := processing.Run(ctx, storage, tel, os.Getenv)
 	slog.Info("Encerramento do worker solicitado", logging.Event("worker.stopping"))
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := tel.Shutdown(shutdownCtx); err != nil {
+	if err := errors.Join(runErr, tel.Shutdown(shutdownCtx)); err != nil {
 		slog.Error("Worker finalizado com falha",
 			logging.Event("worker.stopped"),
 			logging.Outcome(logging.OutcomeFailure),
