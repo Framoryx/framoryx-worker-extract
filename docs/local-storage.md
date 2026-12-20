@@ -39,7 +39,7 @@ kubectl --context kind-framoryx-worker-local -n framoryx-worker exec deployment/
   --bucket archives-local --key attempts/attempt-1.zip > ./attempt-1.zip
 ```
 
-Acrescente `--version` quando a referência tiver uma versão. A imagem usa `scratch`, então o acesso é feito pelo próprio executável. Os comandos exportam os bytes pela saída padrão; mantenha o terminal sem TTY para preservar os arquivos binários. Confira o código de saída antes de usar o arquivo redirecionado, pois o shell pode criar um arquivo vazio quando a exportação falhar.
+Acrescente `--version` quando a referência tiver uma versão. Use o próprio executável para acessar as referências completas dos objetos. Os comandos exportam os bytes pela saída padrão; mantenha o terminal sem TTY para preservar os arquivos binários. Confira o código de saída antes de usar o arquivo redirecionado, pois o shell pode criar um arquivo vazio quando a exportação falhar.
 
 O `emptyDir` permanece durante reinícios do container no mesmo pod. A recriação ou remoção do pod descarta os vídeos e ZIPs. Copie os resultados necessários para o host antes de atualizar ou remover o Deployment. Com múltiplas réplicas, cada pod possui arquivos próprios; este laboratório mantém uma réplica.
 
@@ -70,7 +70,7 @@ A raiz `/tmp/framoryx` fica dentro do volume `scratch` do chart. O tamanho inici
 
 ## Extração manual no host
 
-O comando `local-extract` abre o vídeo previamente importado, executa FFmpeg/ffprobe e grava o ZIP no armazenamento local. Ele exige perfil local e não cria job, tentativa ou confirmação no serviço de mídia. A imagem atual ainda não inclui FFmpeg: os comandos desta seção são executados no host, usando as ferramentas de teste isoladas ou executáveis compatíveis disponíveis no PATH.
+O comando `local-extract` abre o vídeo previamente importado, executa FFmpeg/ffprobe e grava o ZIP no armazenamento local. Ele exige perfil local e não cria job, tentativa ou confirmação no serviço de mídia. A imagem inclui FFmpeg/ffprobe no PATH. Os comandos desta seção mostram a alternativa no host, usando as ferramentas de teste isoladas ou executáveis compatíveis. Para o pod, consulte o [guia Kubernetes](kubernetes-local.md#extrair-um-vídeo-próprio-no-pod).
 
 ```sh
 go build -o /tmp/framoryx-worker-extract ./cmd
@@ -109,7 +109,7 @@ Falhas de processamento, limite, cancelamento e conflito retornam código difere
 
 A suíte usa FFmpeg real para importar vídeo, executar `local-extract`, abrir o ZIP e recuperar o objeto. Isso valida a extração manual com armazenamento local. A jornada serviço de mídia → RabbitMQ → worker → status/ZIP ainda depende de ligar consumo e coordenação; o bootstrap sem argumentos continua aguardando trabalhos.
 
-O teste manual de extração no Kubernetes depende do próximo incremento de imagem com FFmpeg e sua prova em container. A CI de Compose atual verifica importação/exportação binária e conflito, sem afirmar que a imagem já executa extrações.
+A imagem já contém as ferramentas para extração manual no Kubernetes. A CI valida separadamente o runtime final em amd64/arm64 e o fluxo no kind, com encerramento dos recursos. O job Compose continua verificando armazenamento binário e conflito; o smoke específico verifica a extração real.
 
 Ao finalizar testes manuais, copie os resultados necessários e encerre os recursos que você iniciou. Para Compose, use `docker compose -f compose.yaml -f compose.local-storage.yaml down --volumes --remove-orphans`. Para o laboratório Kubernetes, remova os recursos do laboratório conforme o guia local. O comando de extração é uma execução única: aguarda os subprocessos e termina, sem criar consumidor ou serviço em segundo plano.
 

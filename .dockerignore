@@ -1,6 +1,12 @@
 **
 !Dockerfile
 !.dockerignore
+!THIRD_PARTY_NOTICES.md
+!scripts/
+scripts/*
+!scripts/ci/
+scripts/ci/*
+!scripts/ci/build-busybox.sh
 !go.mod
 !go.sum
 !cmd/
