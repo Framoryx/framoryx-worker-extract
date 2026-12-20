@@ -33,7 +33,7 @@ jobs:
       - name: Validar sintaxe e expressões do workflow
         run: actionlint
       - name: Validar sintaxe dos scripts de CI
-        run: bash -n scripts/ci/check-coverage.sh scripts/ci/install-tool.sh scripts/ci/build-ffmpeg.sh scripts/ci/test-ffmpeg.sh scripts/ci/check-kind-extraction.sh
+        run: bash -n scripts/ci/check-coverage.sh scripts/ci/install-tool.sh scripts/ci/build-ffmpeg.sh scripts/ci/test-ffmpeg.sh scripts/ci/check-kind-extraction.sh scripts/ci/build-busybox.sh
       - name: Validar sintaxe dos scripts de containers
         run: python3 -m py_compile scripts/ci/check-go-report.py scripts/ci/check-compose.py scripts/ci/check-extraction.py
 
@@ -400,7 +400,7 @@ jobs:
           trivy image --input image.tar --platform "linux/$TARGET_ARCH" --no-progress \
             --scanners vuln --list-all-pkgs --severity HIGH,CRITICAL --exit-code 1 --format json \
             --output "reports/trivy-image-$TARGET_ARCH.json"
-          python3 scripts/ci/check-go-report.py "reports/trivy-image-$TARGET_ARCH.json" --require-ffmpeg 9.1-r0
+          python3 scripts/ci/check-go-report.py "reports/trivy-image-$TARGET_ARCH.json" --require-ffmpeg 9.1-r0 --require-busybox 1.38.0-r13
       - name: Preservar relatório da imagem
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

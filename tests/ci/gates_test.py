@@ -76,6 +76,30 @@ class GoReportTests(unittest.TestCase):
                     path.write_text(json.dumps(data))
                     self.assertEqual(self.run_gate(path, "--require-ffmpeg", "9.1-r0").returncode, 0 if index == 0 else 1)
 
+    def test_all_busybox_packages_must_have_the_fixed_version(self):
+        from copy import deepcopy
+        report = {"Metadata": {"OS": {"Family": "alpine", "Name": "3.25.1"}}, "Results": [
+            {"Type": "gobinary", "Packages": [{"Name": "stdlib", "Version": "1.26.12"}]},
+            {"Class": "os-pkgs", "Type": "alpine", "Packages": [
+                {"Name": "ffmpeg", "Version": "9.1-r0"},
+                *[{"Name": name, "Version": "1.38.0-r13"} for name in ("busybox", "busybox-binsh", "ssl_client")],
+            ]},
+        ]}
+        variants = [report]
+        for index in range(1, 4):
+            stale = deepcopy(report)
+            stale["Results"][1]["Packages"][index]["Version"] = "1.38.0-r9"
+            variants.append(stale)
+        missing = deepcopy(report)
+        missing["Results"][1]["Packages"].pop()
+        variants.append(missing)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "image.json"
+            for index, data in enumerate(variants):
+                with self.subTest(index=index):
+                    path.write_text(json.dumps(data))
+                    self.assertEqual(self.run_gate(path, "--require-ffmpeg", "9.1-r0", "--require-busybox", "1.38.0-r13").returncode, 0 if index == 0 else 1)
+
     def run_gate(self, path, *arguments):
         return subprocess.run([sys.executable, str(ROOT / "scripts/ci/check-go-report.py"), str(path), *arguments], capture_output=True, text=True)
 
