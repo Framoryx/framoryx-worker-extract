@@ -166,7 +166,10 @@ class FakeDocker:
         if verb == "get":
             return completed(command, stdout=b"Running")
         if verb == "exec":
-            return self.exec(command[command.index("--") + 1:], input_bytes)
+            result = self.exec(command[command.index("--") + 1:], input_bytes)
+            if result.returncode > 0:
+                result.stderr += f"command terminated with exit code {result.returncode}\n".encode()
+            return result
         raise AssertionError(f"kubectl inesperado: {command}")
 
     def docker_verbs(self, verb):
@@ -304,6 +307,26 @@ class ExtractionSmokeTests(unittest.TestCase):
                 code, _ = self.run_main(["--backend", "kubernetes", "--context", context, "--namespace", "ns", "--pod", "pod"], fake)
                 self.assertEqual(code, 2)
                 self.assertEqual(fake.calls, [])
+
+    def test_transport_removes_only_matching_final_kubectl_exit_trailer(self):
+        log = log_line("worker.command.failed")
+        trailer = b"command terminated with exit code 1\n"
+        cases = [
+            ("kubectl", 1, log + trailer, log),
+            ("kubectl", 2, log + b"command terminated with exit code 2\n", log),
+            ("docker", 1, log + trailer, log + trailer),
+            ("kubectl", 0, log + trailer, log + trailer),
+            ("kubectl", 2, log + trailer, log + trailer),
+            ("kubectl", 1, trailer + log, trailer + log),
+            ("kubectl", 1, log + b"erro adicional\n" + trailer, log + b"erro adicional\n"),
+        ]
+        for backend, code, stderr, expected in cases:
+            with self.subTest(backend=backend, code=code, stderr=stderr):
+                transport = SMOKE.ExecTransport([backend], lambda command, data, timeout: completed(command, code, b"bytes", stderr))
+                result = transport.run(["worker"])
+                self.assertEqual(result.returncode, code)
+                self.assertEqual(result.stdout, b"bytes")
+                self.assertEqual(result.stderr, expected)
 
     def test_kubernetes_requires_running_pod(self):
         fake = FakeDocker()

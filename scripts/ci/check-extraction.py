@@ -193,7 +193,12 @@ class ExecTransport:
         self.runner = runner
 
     def run(self, command, input_bytes=None, timeout=COMMAND_TIMEOUT):
-        return self.runner([*self.prefix, *command], input_bytes, timeout)
+        result = self.runner([*self.prefix, *command], input_bytes, timeout)
+        if self.prefix[0] == "kubectl" and result.returncode > 0:
+            trailer = f"command terminated with exit code {result.returncode}\n".encode()
+            if result.stderr.endswith(trailer):
+                return subprocess.CompletedProcess(result.args, result.returncode, result.stdout, result.stderr[:-len(trailer)])
+        return result
 
 
 class ExtractionValidator:
