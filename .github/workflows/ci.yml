@@ -33,9 +33,9 @@ jobs:
       - name: Validar sintaxe e expressões do workflow
         run: actionlint
       - name: Validar sintaxe dos scripts de CI
-        run: bash -n scripts/ci/check-coverage.sh scripts/ci/install-tool.sh scripts/ci/build-ffmpeg.sh scripts/ci/test-ffmpeg.sh
+        run: bash -n scripts/ci/check-coverage.sh scripts/ci/install-tool.sh scripts/ci/build-ffmpeg.sh scripts/ci/test-ffmpeg.sh scripts/ci/check-kind-extraction.sh
       - name: Validar sintaxe dos scripts de containers
-        run: python3 -m py_compile scripts/ci/check-go-report.py scripts/ci/check-compose.py
+        run: python3 -m py_compile scripts/ci/check-go-report.py scripts/ci/check-compose.py scripts/ci/check-extraction.py
 
   gate-tests:
     name: Verificação dos gates de CI
@@ -304,12 +304,16 @@ jobs:
 
   image-build:
     name: Build da imagem Linux/${{ matrix.arch }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     env:
       TARGET_ARCH: ${{ matrix.arch }}
     steps:
@@ -394,9 +398,9 @@ jobs:
         run: |
           mkdir -p reports
           trivy image --input image.tar --platform "linux/$TARGET_ARCH" --no-progress \
-            --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --format json \
+            --scanners vuln --list-all-pkgs --severity HIGH,CRITICAL --exit-code 1 --format json \
             --output "reports/trivy-image-$TARGET_ARCH.json"
-          python3 scripts/ci/check-go-report.py "reports/trivy-image-$TARGET_ARCH.json"
+          python3 scripts/ci/check-go-report.py "reports/trivy-image-$TARGET_ARCH.json" --require-ffmpeg 9.1-r0
       - name: Preservar relatório da imagem
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -470,6 +474,101 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  container-extraction:
+    name: Extração real no container Linux/${{ matrix.arch }}
+    needs: image-build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      SMOKE_CONTAINER: framoryx-extraction-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
+    steps:
+      - name: Obter código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Recuperar imagem exata da plataforma
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: imagem-worker-${{ matrix.arch }}
+      - name: Conferir integridade e carregar imagem
+        run: |
+          sha256sum --check --strict image.tar.sha256
+          docker load --input image.tar
+      - name: Validar importação, extração e recuperação do ZIP no runtime final
+        run: python3 scripts/ci/check-extraction.py --backend docker --image framoryx-worker-extract:local --container-name "$SMOKE_CONTAINER"
+      - name: Garantir remoção do container de teste
+        if: always()
+        run: |
+          if docker container inspect "$SMOKE_CONTAINER" > "$RUNNER_TEMP/extraction-container.json" 2>/dev/null; then
+            python3 - "$RUNNER_TEMP/extraction-container.json" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1], encoding="utf-8") as source:
+              container = json.load(source)[0]
+          assert container["Config"]["Labels"].get("framoryx.validation") == "extraction"
+          PY
+            docker rm --force --volumes "$SMOKE_CONTAINER"
+          fi
+          test -z "$(docker ps -aq --filter "name=^/$SMOKE_CONTAINER$")"
+
+  kind-extraction:
+    name: Extração real no Kubernetes local e encerramento do cluster
+    needs: [image-build, image-security, container-extraction]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      KIND_REPORT_DIR: /tmp/framoryx-kind-extraction-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Obter código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Recuperar imagem Linux amd64 validada
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: imagem-worker-amd64
+      - name: Conferir integridade e carregar imagem
+        run: |
+          sha256sum --check --strict image.tar.sha256
+          docker load --input image.tar
+      - name: Instalar ferramentas Kubernetes com checksum oficial
+        run: |
+          bash scripts/ci/install-tool.sh kind
+          bash scripts/ci/install-tool.sh kubectl
+      - name: Criar laboratório isolado, validar ZIP e remover recursos
+        run: bash scripts/ci/check-kind-extraction.sh framoryx-worker-extract:local
+      - name: Garantir ausência dos nós do laboratório
+        if: always()
+        run: |
+          if [[ -f "$KIND_REPORT_DIR/cluster-name.txt" ]]; then
+            cluster="$(cat "$KIND_REPORT_DIR/cluster-name.txt")"
+            [[ "$cluster" =~ ^framoryx-check-[a-z0-9]+$ ]]
+            cleanup_failed=0
+            timeout 180s kind delete cluster --name "$cluster" --kubeconfig "$RUNNER_TEMP/kind-cleanup.kubeconfig" || cleanup_failed=1
+            nodes="$(docker ps -aq --filter "label=io.x-k8s.kind.cluster=$cluster")"
+            if [[ -n "$nodes" ]]; then
+              for node in $nodes; do docker rm --force --volumes "$node"; done
+            fi
+            test -z "$(docker ps -aq --filter "label=io.x-k8s.kind.cluster=$cluster")"
+            test "$cleanup_failed" = 0
+          fi
+      - name: Preservar diagnóstico sem credenciais do cluster
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: extracao-kubernetes-local
+          path: ${{ env.KIND_REPORT_DIR }}
+          if-no-files-found: warn
+          retention-days: 7
+
   required-checks:
     name: Verificações internas obrigatórias
     if: always()
@@ -490,6 +589,8 @@ jobs:
       - image-security
       - compose-integration
       - local-storage-integration
+      - container-extraction
+      - kind-extraction
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
