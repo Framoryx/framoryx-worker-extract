@@ -1,10 +1,14 @@
 # Framoryx Worker Extract
 
-Worker Go para a extração de frames e geração de arquivos ZIP. O repositório contém o domínio, a orquestração por portas com dependências simuladas, logs JSON e exportadores de métricas e traces por OTLP/HTTP. Os adapters são entregues em incrementos próprios.
+Worker Go para a extração de frames e geração de arquivos ZIP. O repositório contém o domínio, a orquestração por portas com dependências simuladas, logs JSON e exportadores de métricas e traces por OTLP/HTTP. O adapter FFmpeg/ffprobe processa vídeos reais pela porta de processamento; o comando `local-extract` o utiliza no perfil local. A imagem inclui FFmpeg e ffprobe para execução manual no container e no Kubernetes local.
 
-O executável atual inicializa a observabilidade e aguarda um sinal de encerramento. O perfil local prepara o armazenamento de vídeos e ZIPs dentro do container. O consumidor de mensagens e os adapters de processamento e coordenação ainda precisam de ligação ao bootstrap. Subir o container não inicia uma extração.
+O executável inicializa a observabilidade e mantém o consumidor desligado por padrão. No perfil local, `FRAMORYX_CONSUMER_ENABLED=true` habilita RabbitMQ, coordenação mTLS, renovação de lease e extração real, com ACK somente após desfecho durável. O [guia de consumo integrado](docs/consumo-local.md) apresenta configurações explícitas e um laboratório com limpeza automática. O comando `local-extract` continua disponível para extração manual.
 
-O [contrato de coordenação HTTP/OpenAPI](docs/contracts/extraction-coordination.md) apresenta a proposta de aquisição, consulta, renovação, conclusão e falha com a contraparte Spring. O cliente HTTP do worker existe em `internal/adapters/coordination`, testado contra servidores temporários. O transporte mTLS está em `internal/platform/mtls`, com CA e certificado/chave fornecidos pelo ambiente. O serviço Spring oferece acquire, lookup e renew por habilitação explícita; a integração entre as duas implementações aguarda prova cruzada. A configuração está em [homologação](docs/homologacao.md). Comportamento, erros e limitações estão na seção [Cliente HTTP do worker](docs/contracts/extraction-coordination.md#cliente-http-do-worker).
+O [contrato de coordenação HTTP/OpenAPI](docs/contracts/extraction-coordination.md) cobre aquisição, consulta, renovação, conclusão e falha com o serviço de mídia. A [ADR de consumo](docs/adrs/0001-consumo-supervisionado.md) registra ACK, recuperação após lease expirado e máximo explícito de tentativas. O transporte mTLS usa CA e certificado/chave do ambiente. Complete/fail e recuperação no serviço exigem habilitações próprias; o aceite técnico não publica uma URL de download.
+
+O [guia de processamento real](docs/processamento-local.md) descreve seleção temporal, formatos, limites operacionais e os próximos critérios para validação em container e Kubernetes.
+
+Use `make help` para os comandos de desenvolvimento. `make local-test MEDIA_DIR=/caminho/framoryx-srv-media` prepara e valida a jornada coordenada com encerramento automático; `make kind-test MEDIA_DIR=/caminho/framoryx-srv-media` constrói as duas imagens e valida a jornada coordenada completa no kind. `make kind-extraction-test` mantém a prova de extração manual. `make test` e `make vet` executam as verificações Go. O Docker deve estar ativo; os alvos não iniciam Colima nem mantêm um laboratório permanente.
 
 ## Armazenamento local de vídeos e ZIPs
 
@@ -12,7 +16,7 @@ O [guia do perfil local](docs/local-storage.md) descreve as variáveis do perfil
 
 ## Executar localmente com Kubernetes
 
-O [guia de kind e kubectl](docs/kubernetes-local.md) contém o cluster local, os manifests Kustomize, a construção/carregamento da imagem e os comandos de operação. O ambiente usa uma réplica do worker e Grafana LGTM, com acesso por port-forward em loopback. Não inclui autoscaling/KEDA ou integrações de processamento. O fluxo Docker Compose abaixo continua disponível.
+O [guia de kind e kubectl](docs/kubernetes-local.md) contém o cluster local, os manifests Kustomize, a construção/carregamento da imagem e os comandos de operação. O laboratório coordenado reúne mídia, worker, PostgreSQL, RabbitMQ e Grafana LGTM, com serviços ClusterIP e acesso temporário em loopback. Há também um laboratório separado de extração manual. Não inclui autoscaling/KEDA. O fluxo Docker Compose abaixo continua disponível.
 
 ## Executar localmente com Grafana
 
@@ -96,7 +100,7 @@ docker compose down --volumes
 docker build --tag framoryx-worker-extract:local .
 ```
 
-O Dockerfile compila com Go `1.26.12`, em estágio separado, e produz um binário Linux sem CGO. O ambiente suporta `linux/amd64` e `linux/arm64`, escolhidos pelo build. A imagem final usa `scratch`, inclui certificados de autoridades certificadoras e executa como `65532:65532`. O processo recebe sinais diretamente pelo entrypoint. Não há shell ou FFmpeg nessa imagem; o adapter de processamento ainda depende de uma implementação futura.
+O Dockerfile compila com Go `1.26.12`, em estágio separado, e produz um binário Linux sem CGO. A imagem final usa Alpine `3.25.1` por digest e o pacote `ffmpeg=9.1-r0`, incluindo ffprobe, bibliotecas e certificados da base. Executa como `65532:65532`, recebe sinais diretamente pelo entrypoint e suporta Linux amd64/arm64 com builds nativos. O runtime agora possui shell BusyBox; o perfil local executa `local-extract` com as ferramentas no PATH. As [referências de componentes de terceiros](THIRD_PARTY_NOTICES.md) acompanham a imagem. Os três pacotes BusyBox são recompilados da receita oficial corrigida e fixada do Alpine, com verificação dos fontes e assinatura de build; somente a chave pública é incluída no runtime.
 
 O contexto de build é uma lista permitida de `go.mod`, `go.sum`, `cmd/` e `internal/`, além dos próprios arquivos de build. O Compose executa o worker com filesystem somente leitura, sem capabilities e sem permissão para elevar privilégios. As imagens de build e observabilidade têm versões e digests fixados; atualizar a versão exige atualizar também o digest. O LGTM mantém o usuário padrão do fornecedor para inicializar o volume `/data`.
 
@@ -107,3 +111,6 @@ Se aparecer `Cannot connect to the Docker daemon`, inicie o runtime Docker e sel
 ## Preparação de homologação
 
 A CI valida PRs e pushes para `develop` e `main`. A prontidão do serviço e as definições de infraestrutura pendentes estão em [homologação](docs/homologacao.md).
+
+
+Para validar a imagem sem manter containers ou pods ativos, execute o [smoke com encerramento automático](docs/kubernetes-local.md#validar-com-encerramento-automático). A prova manual no pod está no mesmo guia; não equivale à integração serviço de mídia–RabbitMQ–worker.

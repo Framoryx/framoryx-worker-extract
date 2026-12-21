@@ -2,16 +2,20 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/Framoryx/framoryx-worker-extract/internal/platform/localextraction"
 	"github.com/Framoryx/framoryx-worker-extract/internal/platform/localfiles"
 	"github.com/Framoryx/framoryx-worker-extract/internal/platform/logging"
+	"github.com/Framoryx/framoryx-worker-extract/internal/platform/processing"
 	"github.com/Framoryx/framoryx-worker-extract/internal/platform/storageprofile"
 	"github.com/Framoryx/framoryx-worker-extract/internal/platform/telemetry"
+	"github.com/Framoryx/framoryx-worker-extract/internal/platform/tracecontext"
 	"github.com/go-logr/logr"
 	"go.opentelemetry.io/otel"
 )
@@ -56,16 +60,16 @@ func run(ctx context.Context) error {
 		)
 		return err
 	}
-	slog.InfoContext(ctx, "Worker iniciado; rastreabilidade inicializada e consumidor de mensagens ainda não configurado",
+	slog.InfoContext(ctx, "Worker iniciado; rastreabilidade inicializada",
 		logging.Event("worker.started"),
 		slog.String("profile", storage.Profile),
 		logging.Outcome(logging.OutcomeSuccess),
 	)
-	<-ctx.Done()
+	runErr := processing.Run(ctx, storage, tel, os.Getenv)
 	slog.Info("Encerramento do worker solicitado", logging.Event("worker.stopping"))
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := tel.Shutdown(shutdownCtx); err != nil {
+	if err := errors.Join(runErr, tel.Shutdown(shutdownCtx)); err != nil {
 		slog.Error("Worker finalizado com falha",
 			logging.Event("worker.stopped"),
 			logging.Outcome(logging.OutcomeFailure),
@@ -79,16 +83,34 @@ func run(ctx context.Context) error {
 
 func runCommand(args []string) int {
 	logger := logging.NewJSON(os.Stderr, telemetry.ServiceName, nil)
-	if len(args) == 0 || args[0] != "local-storage" {
-		logger.Error("Comando do worker desconhecido", logging.Event("storage.command.failed"))
-		return 1
-	}
+	slog.SetDefault(logger)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := localfiles.Run(ctx, args[1:], os.Getenv, os.Stdin, os.Stdout); err != nil {
-		logger.ErrorContext(ctx, "Falha no comando de arquivos locais",
-			logging.Event("storage.command.failed"), logging.Outcome(logging.OutcomeFailure), logging.Error(err))
+	ctx = tracecontext.NewAttempt(ctx)
+	started := time.Now()
+	event := "worker.command"
+	if len(args) > 0 && args[0] == "local-storage" {
+		event = "storage.command"
+	}
+	logger.DebugContext(ctx, "Comando local iniciado", logging.Event(event+".started"))
+	if err := dispatchCommand(ctx, args); err != nil {
+		logger.ErrorContext(ctx, "Falha no comando local", logging.Event(event+".failed"), logging.Outcome(logging.OutcomeFailure), logging.Duration(time.Since(started)), logging.Error(err))
 		return 1
 	}
+	logger.InfoContext(ctx, "Comando local concluído", logging.Event(event+".succeeded"), logging.Outcome(logging.OutcomeSuccess), logging.Duration(time.Since(started)))
 	return 0
+}
+
+func dispatchCommand(ctx context.Context, args []string) error {
+	if len(args) == 0 {
+		return errors.New("comando do worker ausente")
+	}
+	switch args[0] {
+	case "local-storage":
+		return localfiles.Run(ctx, args[1:], os.Getenv, os.Stdin, os.Stdout)
+	case "local-extract":
+		return localextraction.Run(ctx, args[1:], os.Getenv, os.Stdout)
+	default:
+		return errors.New("comando do worker desconhecido")
+	}
 }

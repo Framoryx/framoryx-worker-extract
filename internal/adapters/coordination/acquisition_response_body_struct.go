@@ -7,4 +7,8 @@ type acquisitionResponseBody struct {
 	LeaseExpiresAt *string               `json:"leaseExpiresAt"`
 	Result         *extractionResultBody `json:"result"`
 	CompletedAt    *string               `json:"completedAt"`
+	JobID          *string               `json:"jobId"`
+	AttemptID      *string               `json:"attemptId"`
+	Failure        *failureReportBody    `json:"failure"`
+	RecordedAt     *string               `json:"recordedAt"`
 }

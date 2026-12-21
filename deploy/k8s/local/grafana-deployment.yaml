@@ -36,6 +36,8 @@ spec:
               value: "true"
             - name: ENABLE_OBI
               value: "false"
+            - name: ENABLE_LOGS_TEMPO
+              value: "true"
             - name: LGTM_SHUTDOWN_TIMEOUT_SECONDS
               value: "10"
             - name: LOKI_EXTRA_ARGS
@@ -74,6 +76,9 @@ spec:
           volumeMounts:
             - name: grafana-data
               mountPath: /data
+            - name: grafana-data
+              mountPath: /var/tempo
+              subPath: tempo-runtime
             - name: grafana-tmp
               mountPath: /tmp
       volumes:

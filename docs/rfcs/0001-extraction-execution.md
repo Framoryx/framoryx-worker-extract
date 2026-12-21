@@ -1,6 +1,6 @@
 # RFC 0001 Execução de extrações e persistência
 
-Estado: Domínio e orquestração por portas implementados; contrato HTTP documentado como proposta; cliente HTTP de coordenação implementado de forma isolada, sem ligação ao runtime; demais integrações do worker ainda propostas. Contraparte Spring com persistência implementada e outbox implementada no fluxo interno, sem endpoints de coordenação. Atualização: 09/12/2026.
+Estado em 20/12/2026: processamento FFmpeg e storage local implementados; consumidor RabbitMQ e supervisão de lease ligados ao bootstrap por habilitação explícita no perfil local. Serviço de mídia com PostgreSQL, aquisição recuperável e desfechos HTTP opt-in protegidos por mTLS. Consulte a [ADR de consumo supervisionado](../adrs/0001-consumo-supervisionado.md) e o [guia integrado](../consumo-local.md). Os registros datados abaixo preservam o histórico da proposta; D7/D8 foram confirmados nesta atualização.
 
 O plano delimita o contrato de execução entre o serviço de negócio em Spring e o worker Go, antes de conectar mensageria e processamento real. O domínio representa os modos e trechos escolhidos, e a aplicação orquestra aquisição, produção, upload e confirmação por portas testadas com dependências simuladas. Metadados e tentativas permanecem sob responsabilidade da contraparte de negócio; nenhuma implementação remota foi adicionada.
 
@@ -59,15 +59,15 @@ Ausência de resultado no retorno não prova ausência de bytes remotos: um uplo
 | D4 Unidade de resultado | Confirmado para o incremento: um ZIP por solicitação com todos os trechos | Modelo mantém resultado lógico singular; a unicidade oficial por job depende da persistência/coordenação da etapa 3; geração do ZIP ainda será implementada |
 | D5 Amostragem e todos os frames | Confirmados modos explícitos, frequência configurável e positiva, ordem cronológica e ausência de sobreposição | Implementados na validação do domínio; precisão operacional e limites de produto permanecem pendentes |
 | D6 Critério de sucesso | Confirmado para o incremento: rejeitar zero frames e ZIP com tamanho zero | Implementado na validação de resultado; não prova existência ou integridade física do objeto |
-| D7 Confirmação do broker | Inicialmente após resultado ou falha definitiva aceitos duravelmente; aquisição com ACK antecipado é alternativa condicionada a recuperação durável | Exige compatibilidade entre tempo do trabalho e janela de entrega; necessária antes do consumidor real |
-| D8 Recuperação e repetição | Separar recuperação de execução interrompida de repetição de falha; definir classificação, limite de tentativas e destino de mensagens inválidas | A retomada de trabalhos aceitos precisa de garantia durável; novas tentativas automáticas de falhas continuam pendentes |
+| D7 Confirmação do broker | Confirmada: ACK somente após resultado ou falha aceitos duravelmente no serviço de mídia | Mensagem inválida exige publicação confirmada e roteada para quarentena antes do ACK; orçamento de execução deve caber no timeout real de consumo |
+| D8 Recuperação e repetição | Confirmada recuperação automática no acquire após lease expirado, com máximo explícito e configurável incluindo a primeira tentativa | Reserva e destino novos, histórico preservado; esgotamento vira falha durável. Falha explicitamente reportada é terminal; não há repetição automática de toda falha de processamento |
 | D9 Referência dos arquivos | Original fixado e destino exclusivo/recuperável por job e tentativa; alternativa depende de controle equivalente | Evita processar conteúdo alterado e sobrescrever resultado oficial; necessária antes do armazenamento |
 
 PNG/JPEG continuam explícitos. Aliases ou formato padrão só precisam ser decididos se o contrato permitir omitir/normalizar o formato. Podem continuar adiados nesta avaliação: valores de timeout/lease e backoff, capacidade, limites de duração/resolução, qualidade de imagem, nomes de buckets, TTL de temporários e hospedagem. Cada valor precisa ser definido antes da respectiva integração; adiamento não significa capacidade ilimitada ou autorização para defaults arbitrários.
 
 ## Contexto e escopo
 
-O worker possui [domínio de extração](../../internal/domain/extraction/), [aplicação por portas](../../internal/application/extraction/), testes públicos de [domínio](../../tests/domain/extraction/) e [aplicação](../../tests/application/extraction/), além de observabilidade. O [bootstrap](../../cmd/main.go) ainda não consome trabalhos. O [cliente HTTP de coordenação](../../internal/adapters/coordination/) implementa `Coordinator` e as operações de consulta, renovação e falha, com [testes](../../tests/adapters/coordination/) contra servidores simulados; ele não está conectado ao bootstrap e não foi exercitado contra a contraparte real. Não há adapters de armazenamento, extração ou persistência de negócio.
+O worker possui [domínio de extração](../../internal/domain/extraction/), [aplicação por portas](../../internal/application/extraction/), testes públicos de [domínio](../../tests/domain/extraction/) e [aplicação](../../tests/application/extraction/), além de observabilidade. O [bootstrap](../../cmd/main.go) consome trabalhos quando `FRAMORYX_CONSUMER_ENABLED=true` e o perfil local está configurado; permanece desligado por padrão. O [cliente HTTP de coordenação](../../internal/adapters/coordination/) implementa `Coordinator` e as operações de consulta, renovação e falha, com [testes](../../tests/adapters/coordination/) contra servidores simulados; a composição supervisionada usa mTLS, storage local e FFmpeg. O worker não escreve no banco de negócio; a prova cruzada é executada pelo laboratório integrado.
 
 `ExtractionOptions` distingue amostragem (`sampling`) e todos os frames (`all_frames`) com seleção explícita de trechos. `FrameInterval` é positivo no primeiro modo e zero no segundo. `VideoSegment.Validate` verifica início não negativo e fim posterior ao início; a seleção exige ordem cronológica e ausência de sobreposição. `ExtractionResult.Validate` exige quantidade de frames e tamanho de ZIP positivos, mantendo duração de processamento não negativa.
 
@@ -209,3 +209,12 @@ Dois cuidados atravessam as etapas: autenticação e limites de acesso das integ
 - A primeira implementação tem um recorte testável com dependências simuladas; o domínio permanece dependente somente da biblioteca padrão.
 
 A avaliação deve confirmar ou alterar as recomendações ainda pendentes da tabela de decisões. Os incrementos entregues não comprovam as garantias dos serviços remotos nem autorizam automaticamente todas as implementações futuras.
+
+
+## Atualização D7/D8 — 20/12/2026
+
+A chave de aquisição é aleatória por entrega e preservada durante repetições dessa aquisição; não deriva de `message_id`. Uma resposta ambígua de conclusão provoca repetição da mesma confirmação ou consulta do estado persistido, sem abrir o vídeo, processar ou gravar o ZIP novamente. `attempt_obsolete` isoladamente não autoriza ACK. A confirmação do estado técnico não cria disponibilidade pública ou `ZipArchive`.
+
+O renovador cancela o processamento quando não consegue garantir o lease, usando margem explícita. A confirmação final é cercada pelo serviço e uma tentativa antiga não pode substituir o resultado vigente. O adapter consome serialmente com prefetch 1; quando não há desfecho, aguarda o prazo configurado e encerra a sessão sem ACK. O supervisor de processos deve reiniciá-lo. Não há requeue imediato em laço.
+
+No serviço, a recuperação ocorre no acquire sob lock do job e relógio PostgreSQL. A mensagem ainda não confirmada permanece no broker; por isso esta modalidade não depende de scheduler de redespacho. Repetir uma aquisição antiga não cria outra tentativa. Ao atingir o máximo configurado, `attempts_exhausted` é persistido e `acquire`/`lookup` devolvem `kind: failed`.
