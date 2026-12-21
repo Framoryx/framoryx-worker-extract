@@ -653,6 +653,209 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  media-image-build:
+    name: Build da imagem de mídia Linux/${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Obter contraparte de mídia por revisão imutável
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Framoryx/framoryx-srv-media
+          ref: a9b5c1a5b5c6c5403b72bf95f519e292686302f0
+          persist-credentials: false
+      - name: Preparar Java da contraparte
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Construir JAR real do serviço de mídia
+        run: ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process bootJar
+      - name: Preparar builder isolado
+        run: |
+          docker buildx create --name media-ci --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c --use
+          docker buildx inspect --bootstrap
+      - name: Construir imagem de mídia para a plataforma nativa
+        run: |
+          docker buildx build --platform "linux/$TARGET_ARCH" \
+            --tag framoryx-srv-media:local --output type=docker,dest=image.tar .
+          test -s image.tar
+          docker load --input image.tar
+          docker image inspect --format '{{json .}}' framoryx-srv-media:local > image-inspect.json
+          python3 - <<'PYTHON'
+          import json
+          import os
+          with open("image-inspect.json", encoding="utf-8") as source:
+              image = json.load(source)
+          assert image["Os"] == "linux"
+          assert image["Architecture"] == os.environ["TARGET_ARCH"]
+          assert image["RootFS"]["Type"] == "layers" and image["RootFS"]["Layers"]
+          assert image["Config"]["User"] == "65532:65532"
+          PYTHON
+          sha256sum image.tar > image.tar.sha256
+      - name: Preservar imagem de mídia exata e checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: imagem-media-${{ matrix.arch }}
+          path: |
+            image.tar
+            image.tar.sha256
+            image-inspect.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Remover builder isolado
+        if: always()
+        run: |
+          if docker buildx inspect media-ci > /dev/null 2>&1; then
+            docker buildx rm media-ci
+          fi
+
+  media-image-security:
+    name: Vulnerabilidades da imagem de mídia Linux/${{ matrix.arch }}
+    needs: media-image-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    env:
+      TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Obter ferramentas do worker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Obter validador de evidência da revisão de mídia
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Framoryx/framoryx-srv-media
+          ref: a9b5c1a5b5c6c5403b72bf95f519e292686302f0
+          path: .integration/media
+          persist-credentials: false
+      - name: Recuperar imagem de mídia exata da plataforma
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: imagem-media-${{ matrix.arch }}
+      - name: Validar integridade do arquivo da imagem
+        run: sha256sum --check --strict image.tar.sha256
+      - name: Instalar Trivy
+        run: bash scripts/ci/install-tool.sh trivy
+      - name: Bloquear vulnerabilidades e comprovar análise do JAR Spring
+        run: |
+          mkdir -p reports
+          trivy image --input image.tar --platform "linux/$TARGET_ARCH" --no-progress \
+            --scanners vuln --list-all-pkgs --severity HIGH,CRITICAL --ignorefile /dev/null \
+            --exit-code 1 --format json --output "reports/trivy-media-$TARGET_ARCH.json"
+          python3 .integration/media/scripts/ci/check-trivy-report.py "reports/trivy-media-$TARGET_ARCH.json" jar
+          python3 - "reports/trivy-media-$TARGET_ARCH.json" <<'PYTHON'
+          import json
+          import sys
+          with open(sys.argv[1], encoding="utf-8") as source:
+              report = json.load(source)
+          operating_system = report.get("Metadata", {}).get("OS", {})
+          assert operating_system.get("Family") and operating_system.get("Name"), "Sistema operacional não identificado no scan."
+          assert any(result.get("Class") == "os-pkgs" and result.get("Packages") for result in report.get("Results", [])), "Pacotes do sistema operacional não analisados."
+          PYTHON
+      - name: Preservar relatório da imagem de mídia
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: trivy-imagem-media-${{ matrix.arch }}
+          path: reports/trivy-media-${{ matrix.arch }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  kind-coordinated:
+    name: Jornada coordenada real no Kubernetes e encerramento do cluster
+    needs: [image-build, image-security, media-image-build, media-image-security, container-extraction]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      KIND_COORDINATED_REPORT: /tmp/framoryx-kind-coordinated-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Obter código do worker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Preparar Java para certificados efêmeros
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Recuperar imagem de worker validada
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: imagem-worker-amd64
+          path: ${{ runner.temp }}/worker-image
+      - name: Recuperar imagem de mídia validada
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: imagem-media-amd64
+          path: ${{ runner.temp }}/media-image
+      - name: Conferir integridade e carregar ambas as imagens exatas
+        run: |
+          for directory in "$RUNNER_TEMP/worker-image" "$RUNNER_TEMP/media-image"; do
+            (cd "$directory" && sha256sum --check --strict image.tar.sha256)
+            docker load --input "$directory/image.tar"
+          done
+          for image in framoryx-worker-extract:local framoryx-srv-media:local; do
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = linux/amd64
+          done
+      - name: Instalar ferramentas Kubernetes com checksum oficial
+        run: |
+          bash scripts/ci/install-tool.sh kind
+          bash scripts/ci/install-tool.sh kubectl
+      - name: Validar fluxo completo, recuperação, ZIP e limpeza
+        run: |
+          make kind-check IMAGE=framoryx-worker-extract:local MEDIA_IMAGE=framoryx-srv-media:local \
+            REPORT_DIR="$KIND_COORDINATED_REPORT"
+      - name: Garantir ausência dos recursos próprios do laboratório
+        if: always()
+        run: |
+          cleanup_failed=0
+          cluster_file="$KIND_COORDINATED_REPORT/kind-coordinated/cluster-name.txt"
+          if [[ -f "$cluster_file" ]]; then
+            cluster="$(cat "$cluster_file")"
+            [[ "$cluster" =~ ^framoryx-coord-[a-f0-9]{12}$ ]]
+            nodes="$(docker ps -aq --filter "label=io.x-k8s.kind.cluster=$cluster")"
+            if [[ -n "$nodes" ]]; then
+              timeout 180s kind delete cluster --name "$cluster" --kubeconfig "$RUNNER_TEMP/kind-coordinated-cleanup.kubeconfig" || cleanup_failed=1
+              nodes="$(docker ps -aq --filter "label=io.x-k8s.kind.cluster=$cluster")"
+              for node in $nodes; do docker rm --force --volumes "$node"; done
+            fi
+            test -z "$(docker ps -aq --filter "label=io.x-k8s.kind.cluster=$cluster")" || cleanup_failed=1
+          fi
+          run="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          helpers="$(docker ps -aq --filter label=framoryx.validation.coordinated --filter "label=framoryx.ci-run=$run")"
+          for helper in $helpers; do docker rm --force --volumes "$helper"; done
+          test -z "$(docker ps -aq --filter label=framoryx.validation.coordinated --filter "label=framoryx.ci-run=$run")" || cleanup_failed=1
+          test "$cleanup_failed" = 0
+      - name: Preservar diagnóstico sem credenciais nem material de PKI
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: jornada-coordenada-kubernetes
+          path: |
+            ${{ env.KIND_COORDINATED_REPORT }}/kind-coordinated/*.log
+            ${{ env.KIND_COORDINATED_REPORT }}/kind-coordinated/*.json
+            ${{ env.KIND_COORDINATED_REPORT }}/kind-coordinated/cluster-name.txt
+          if-no-files-found: warn
+          retention-days: 7
+
   required-checks:
     name: Verificações internas obrigatórias
     if: always()
@@ -677,6 +880,9 @@ jobs:
       - local-storage-integration
       - container-extraction
       - kind-extraction
+      - media-image-build
+      - media-image-security
+      - kind-coordinated
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
