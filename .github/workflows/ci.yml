@@ -155,7 +155,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Framoryx/framoryx-srv-media
-          ref: a9b5c1a5b5c6c5403b72bf95f519e292686302f0
+          ref: 8deae768801a985af2e94d1cebc2dbdcbd46c652
           path: .integration/media
           persist-credentials: false
       - name: Preparar Java da contraparte
@@ -672,7 +672,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Framoryx/framoryx-srv-media
-          ref: a9b5c1a5b5c6c5403b72bf95f519e292686302f0
+          ref: 8deae768801a985af2e94d1cebc2dbdcbd46c652
           persist-credentials: false
       - name: Preparar Java da contraparte
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
@@ -743,7 +743,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Framoryx/framoryx-srv-media
-          ref: a9b5c1a5b5c6c5403b72bf95f519e292686302f0
+          ref: 8deae768801a985af2e94d1cebc2dbdcbd46c652
           path: .integration/media
           persist-credentials: false
       - name: Recuperar imagem de mídia exata da plataforma
