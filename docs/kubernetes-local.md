@@ -1,6 +1,6 @@
 # Kubernetes local com kind
 
-Este ambiente executa o bootstrap atual do worker em um cluster kind dedicado, com uma réplica e Grafana LGTM. O worker inicializa logs, métricas e traces e aguarda encerramento. O comando `local-extract` permite extrair frames e gerar ZIPs manualmente no pod; o consumo de mensagens ainda não está ligado ao bootstrap. O perfil local prepara diretórios temporários para vídeos e ZIPs; consulte o [guia de armazenamento local](local-storage.md). KEDA, autoscaling, RabbitMQ, serviço Spring e infraestrutura de nuvem ficam nas etapas de integração.
+Há dois laboratórios independentes: a jornada coordenada completa, com mídia, worker, PostgreSQL, RabbitMQ e Grafana LGTM, e a extração manual pelo comando `local-extract`. Ambos usam o perfil local para armazenar vídeos e ZIPs temporários no worker. Consulte também os guias de [consumo](consumo-local.md) e [armazenamento local](local-storage.md). KEDA, autoscaling e infraestrutura de nuvem continuam fora desta etapa.
 
 ## Pré-requisitos
 
@@ -25,7 +25,33 @@ Se um helper de credenciais estiver ausente, corrija sua instalação/configura�
 
 ## Validar com encerramento automático
 
-Na raiz do repositório, com Docker acessível:
+Na raiz do repositório, com Docker acessível e Java 25:
+
+```sh
+make kind-test MEDIA_DIR=/caminho/framoryx-srv-media
+```
+
+O alvo constrói as imagens dos dois repositórios, cria um cluster `framoryx-coord-<identificador>` com kubeconfig dedicado e executa mídia, worker, PostgreSQL, RabbitMQ e Grafana. Os manifests técnicos estão em `deploy/k8s/coordinated/resources.json`; o script gera Secrets e certificados de um dia apenas em memória/disco temporário e os envia ao cluster pela entrada padrão. Nenhuma credencial está no manifesto. Todos os serviços são ClusterIP; os acessos de teste usam port-forward restrito a loopback.
+
+O vídeo sintético é gerado com o FFmpeg da imagem e importado por um init container antes do consumo. Fixtures técnicas são inseridas no PostgreSQL; a outbox real publica o aviso, o worker usa mTLS para coordenar a execução, grava o ZIP em `/data` dentro do pod e confirma o desfecho no serviço de mídia antes do ACK. O ZIP é recuperado por `kubectl exec` e validado por conteúdo, CRC, frames, tamanho e preservação do vídeo original. Também são verificadas duplicatas, quarentena, recuperação de lease expirado, rejeição da tentativa antiga e esgotamento explícito de duas tentativas.
+
+`IMAGE` e `MEDIA_IMAGE` definem as tags; `REPORT_DIR` define o destino dos diagnósticos. O serviço de mídia deve estar na revisão compatível do contrato `0.2.0-draft`. `MEDIA_JAR` deve apontar para um arquivo dentro de `MEDIA_DIR` para a construção da imagem. Com imagens já construídas e carregadas no daemon, use:
+
+```sh
+make kind-check IMAGE=framoryx-worker-extract:local MEDIA_IMAGE=framoryx-srv-media:local
+```
+
+Sucesso, falha e interrupção tratável encerram port-forwards, removem o cluster próprio e suas tags temporárias e apagam PKI e kubeconfig. Relatórios preservam logs com a senha redigida e o nome do cluster, sem certificados ou dados do banco. Falha no teardown reprova o comando. Docker/Colima e contextos globais não são iniciados nem alterados. As imagens de entrada e relatórios ficam disponíveis; não há laboratório permanente ao final.
+
+Grafana recebe a configuração OTLP das aplicações; este teste verifica seu rollout. A consulta ponta a ponta dos dados no APM continua coberta pelos testes de observabilidade existentes, sem equivaler a validação de carga ou disponibilidade de download público. Valores de orçamento e retenção de arquivos efêmeros são exclusivos do laboratório.
+
+Para testar somente a extração manual existente, sem serviço de mídia nem broker:
+
+```sh
+make kind-extraction-test
+```
+
+Os comandos diretos continuam disponíveis:
 
 ```sh
 docker buildx build --load -t framoryx-worker-extract:local .
@@ -39,7 +65,7 @@ O validador kind remove o próprio cluster ao concluir, falhar ou receber interr
 
 Os builds e o smoke do container executam nativamente em amd64 e arm64 na CI; a prova Kubernetes usa um runner amd64. A mesma imagem pode ser construída para o daemon ARM64 do host, sem emulação quando o build é nativo. Imagens e relatórios de scan são ligados ao mesmo checksum de artefato.
 
-## Criar cluster e imagem
+## Operar manualmente o laboratório de extração
 
 Execute na raiz deste repositório. O kubeconfig fica em um arquivo dedicado fora do repositório; ele contém credenciais e não deve ser versionado. A variável abaixo afeta somente o terminal atual. Escolha outro caminho se esse arquivo já pertencer a um ambiente seu.
 
@@ -165,6 +191,6 @@ Esses comandos removem somente o namespace e o cluster dedicados. Não use limpe
 
 A CI separa os builds e scans das imagens amd64/arm64, o smoke de extração no container de cada arquitetura e o laboratório kind com validação no API server e teardown. Consulte o resultado da revisão exata no GitHub; um manifest renderizado sozinho não comprova execução do fluxo.
 
-A prova kind cobre rollout, segurança do pod e vídeo → ZIP por `kubectl exec`, seguida da remoção do cluster. Ela não configura coleta automática de logs no Loki, não comprova a jornada Spring/RabbitMQ nem substitui validação de carga. O job Compose existente cobre ingestão OTLP/Grafana separadamente. O teste em CI não significa que o daemon Docker esteja disponível no host do desenvolvedor.
+A prova coordenada cobre a jornada técnica Spring/RabbitMQ, segurança dos pods e ZIP por `kubectl exec`, seguida da remoção do cluster. O laboratório manual abaixo cobre somente extração. Nenhum deles configura coleta automática de logs no Loki ou substitui validação de carga. O job Compose existente cobre ingestão OTLP/Grafana separadamente. O teste em CI não significa que o daemon Docker esteja disponível no host do desenvolvedor.
 
 Para testes automatizados, prefira o validador com encerramento automático. No laboratório manual, interrompa todos os port-forwards com Ctrl+C e execute a seção de encerramento antes de terminar. Não use limpeza global ou pare recursos de outros ambientes.
