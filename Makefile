@@ -17,15 +17,16 @@ FFMPEG_ROOT := $(call absolute_path,$(FFMPEG_PREFIX))
 REPORT_DIR ?= $(LAB_ROOT)/reports
 REPORT_ROOT := $(call absolute_path,$(REPORT_DIR))
 IMAGE ?= framoryx-worker-extract:local
+MEDIA_IMAGE ?= framoryx-srv-media:local
 
 ifneq ($(strip $(JAVA_HOME)),)
 export PATH := $(JAVA_HOME)/bin:$(PATH)
 endif
 
-export LAB_ROOT MEDIA_ROOT MEDIA_ARTIFACT WORKER_PATH FFMPEG_ROOT REPORT_ROOT IMAGE
+export LAB_ROOT MEDIA_ROOT MEDIA_ARTIFACT WORKER_PATH FFMPEG_ROOT REPORT_ROOT IMAGE MEDIA_IMAGE
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: help doctor doctor-docker doctor-kind build media-build ffmpeg image test vet local-test local-check broker-test kind-test
+.PHONY: help doctor doctor-docker doctor-kind build media-build ffmpeg image test vet local-test local-check broker-test kind-test kind-check kind-extraction-test media-image
 
 help:
 	@printf '%-18s %s\n' \
@@ -39,9 +40,12 @@ help:
 	  'make local-check' 'Testa a jornada com binário, JAR e FFmpeg já preparados.' \
 	  'make broker-test' 'Testa ACK, redelivery e quarentena; remove o broker de teste.' \
 	  'make image' 'Constrói e carrega a imagem no daemon Docker atual.' \
-	  'make kind-test' 'Testa extração manual no kind e remove o cluster criado.'
+	  'make media-image' 'Compila o serviço de mídia e constrói sua imagem.' \
+	  'make kind-test' 'Prepara imagens e testa o fluxo coordenado completo no kind.' \
+	  'make kind-check' 'Testa o fluxo no kind com as imagens já preparadas.' \
+	  'make kind-extraction-test' 'Testa extração manual no kind e remove o cluster criado.'
 	@printf '\n%s\n' 'Exemplo: make local-test MEDIA_DIR=/caminho/framoryx-srv-media' \
-	  'Variáveis: JAVA_HOME, LAB_DIR, MEDIA_DIR, MEDIA_JAR, WORKER_BIN, FFMPEG_PREFIX, REPORT_DIR, IMAGE.'
+	  'Variáveis: JAVA_HOME, LAB_DIR, MEDIA_DIR, MEDIA_JAR, WORKER_BIN, FFMPEG_PREFIX, REPORT_DIR, IMAGE, MEDIA_IMAGE.'
 
 doctor-docker:
 	@command -v docker >/dev/null || { printf 'Docker não encontrado.\n' >&2; exit 1; }
@@ -55,7 +59,7 @@ doctor: doctor-docker
 	@printf 'Ferramentas da jornada coordenada disponíveis. O Docker não foi iniciado por este comando.\n'
 
 doctor-kind: doctor-docker
-	@set -e; for tool in kind kubectl python3; do \
+	@set -e; for tool in kind kubectl python3 keytool openssl; do \
 	  command -v "$$tool" >/dev/null || { printf 'Ferramenta ausente: %s\n' "$$tool" >&2; exit 1; }; \
 	done
 	@docker buildx version
@@ -100,5 +104,15 @@ broker-test: doctor-docker
 image: doctor-docker
 	docker buildx build --load -t "$${IMAGE}" .
 
-kind-test: doctor-kind image
+media-image: doctor-docker media-build
+	@case "$${MEDIA_ARTIFACT}" in "$${MEDIA_ROOT}/"*) ;; *) printf 'MEDIA_JAR precisa estar dentro de MEDIA_DIR para a imagem.\n' >&2; exit 1;; esac
+	docker buildx build --load -t "$${MEDIA_IMAGE}" --build-arg "JAR_FILE=$${MEDIA_ARTIFACT#$${MEDIA_ROOT}/}" "$${MEDIA_ROOT}"
+
+kind-test: doctor-kind image media-image kind-check
+
+kind-check: doctor-kind
+	python3 scripts/ci/check-kind-coordinated.py --worker-image "$${IMAGE}" \
+	  --media-image "$${MEDIA_IMAGE}" --report-dir "$${REPORT_ROOT}/kind-coordinated"
+
+kind-extraction-test: doctor-kind image
 	KIND_REPORT_DIR="$${REPORT_ROOT}/kind" bash scripts/ci/check-kind-extraction.sh "$${IMAGE}"

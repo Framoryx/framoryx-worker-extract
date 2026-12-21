@@ -115,6 +115,15 @@ class Harness:
         self.processes.append(process)
         return process
 
+    def monitored_processes(self):
+        return self.processes
+
+    def run_worker(self, args, data=b""):
+        return command([self.args.worker, *args], data=data, env=self.local_env)
+
+    def workspace_is_empty(self):
+        return not any((self.root / "scratch").iterdir())
+
     def sql(self, text):
         result = command(["docker", "exec", "-i", self.postgres, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "framoryx", "-d", "framoryx", "-At"], data=text.encode())
         return result.stdout.decode().strip()
@@ -139,7 +148,7 @@ class Harness:
         pki = self.root / "pki"
         pki.mkdir(mode=0o700)
         command(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=Framoryx validation CA", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", str(pki / "ca.key"), "-out", str(pki / "ca.pem")])
-        for role, extensions in [("server", "subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\n"), ("client", "subjectAltName=URI:" + IDENTITY + "\nextendedKeyUsage=clientAuth\n")]:
+        for role, extensions in [("server", "subjectAltName=IP:127.0.0.1,DNS:localhost,DNS:media\nextendedKeyUsage=serverAuth\n"), ("client", "subjectAltName=URI:" + IDENTITY + "\nextendedKeyUsage=clientAuth\n")]:
             extension = pki / (role + ".ext")
             extension.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n" + extensions)
             command(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=" + role, "-keyout", str(pki / (role + ".key")), "-out", str(pki / (role + ".csr"))])
@@ -185,7 +194,7 @@ class Harness:
         self.initial_message = self.dispatch("normal")
         print("Outbox real publicou o aviso antes da inicialização do consumidor.", flush=True)
         self.worker = self.start("worker", [self.args.worker], worker_env)
-        wait_until(lambda: self.rabbit("GET", "/api/queues/%2F/" + self.queue).get("consumers") == 1, "consumidor conectado", processes=[self.media, self.worker])
+        wait_until(lambda: self.rabbit("GET", "/api/queues/%2F/" + self.queue).get("consumers") == 1, "consumidor conectado", processes=self.monitored_processes())
 
     def seed_job(self, job):
         self.sql("BEGIN; INSERT INTO extraction_jobs (id,video_id,requested_by,requested_at_seconds,requested_at_nanos,mode,image_format,frame_interval_seconds,frame_interval_nanos) VALUES ('" + job + "','video','owner',1700000000,0,'sampling','png',0,500000000); INSERT INTO extraction_segments VALUES ('" + job + "',0,0,0,1,0); COMMIT;")
@@ -193,7 +202,7 @@ class Harness:
     def dispatch(self, job):
         message = str(uuid.uuid4())
         self.sql("INSERT INTO extraction_dispatch_intents (message_id,job_id,created_at_seconds,created_at_nanos,context_version,correlation_id,journal_id,session_id,traceparent) VALUES ('" + message + "','" + job + "',1700000000,0,1,'" + self.headers["x-correlation-id"] + "','" + self.headers["x-journal-id"] + "','" + self.headers["x-session-id"] + "','" + self.headers["traceparent"] + "');")
-        wait_until(lambda: self.sql("SELECT count(*) FROM extraction_dispatch_intents WHERE message_id='" + message + "' AND published_at IS NOT NULL") == "1", "publicação real da outbox", processes=[self.media] + ([self.worker] if hasattr(self, "worker") else []))
+        wait_until(lambda: self.sql("SELECT count(*) FROM extraction_dispatch_intents WHERE message_id='" + message + "' AND published_at IS NOT NULL") == "1", "publicação real da outbox", processes=self.monitored_processes())
         return message
 
     def publish(self, job, message, invalid=False):
@@ -219,26 +228,26 @@ class Harness:
         return entries
 
     def acknowledged(self, count):
-        wait_until(lambda: len(self.events("worker.delivery.acknowledged")) >= count, "ACK após estado persistido", processes=[self.media, self.worker])
-        wait_until(lambda: all(self.rabbit("GET", "/api/queues/%2F/" + self.queue).get(key, -1) == 0 for key in ["messages_ready", "messages_unacknowledged"]), "fila original sem entregas pendentes", processes=[self.media, self.worker])
+        wait_until(lambda: len(self.events("worker.delivery.acknowledged")) >= count, "ACK após estado persistido", processes=self.monitored_processes())
+        wait_until(lambda: all(self.rabbit("GET", "/api/queues/%2F/" + self.queue).get(key, -1) == 0 for key in ["messages_ready", "messages_unacknowledged"]), "fila original sem entregas pendentes", processes=self.monitored_processes())
 
     def completed(self, job):
         def check():
             status, body = self.api("lookup", {"jobId": job})
             return body if status == 200 and body.get("kind") == "completed" else None
-        completion = wait_until(check, "conclusão persistida de " + job, processes=[self.media, self.worker])
+        completion = wait_until(check, "conclusão persistida de " + job, processes=self.monitored_processes())
         if self.sql("SELECT count(*) FROM execution_outcomes WHERE job_id='" + job + "' AND kind='completed'") != "1":
             raise ValidationError("Conclusão não encontrada no PostgreSQL")
         result = completion["result"]
         archive = result["archive"]
-        args = [self.args.worker, "local-storage", "get-archive", "--bucket", archive["bucket"], "--key", archive["key"]]
+        args = ["local-storage", "get-archive", "--bucket", archive["bucket"], "--key", archive["key"]]
         if archive.get("versionId"):
             args += ["--version", archive["versionId"]]
-        data = command(args, env=self.local_env).stdout
+        data = self.run_worker(args).stdout
         self.smoke.validate_archive(data, "png", 2)
         if result["frameCount"] != 2 or result["archiveSizeBytes"] != len(data):
             raise ValidationError("Medidas persistidas divergem do ZIP real")
-        if command([self.args.worker, "local-storage", "get-source", "--bucket", "videos-local", "--key", "video.mkv"], env=self.local_env).stdout != self.video:
+        if self.run_worker(["local-storage", "get-source", "--bucket", "videos-local", "--key", "video.mkv"]).stdout != self.video:
             raise ValidationError("Origem alterada")
         return completion, data
 
@@ -261,7 +270,7 @@ class Harness:
         if repeated != original or data != repeated_data or self.sql("SELECT count(*) FROM execution_reservations WHERE job_id='normal'") != "1":
             raise ValidationError("Duplicata criou nova tentativa ou alterou o resultado")
         self.publish("unused", str(uuid.uuid4()), invalid=True)
-        wait_until(lambda: len(self.events("worker.delivery.quarantined")) == 1, "quarentena confirmada", processes=[self.media, self.worker])
+        wait_until(lambda: len(self.events("worker.delivery.quarantined")) == 1, "quarentena confirmada", processes=self.monitored_processes())
         parked = self.rabbit("POST", "/api/queues/%2F/" + self.quarantine + "/get", {"count": 1, "ackmode": "ack_requeue_true", "encoding": "auto"})
         if len(parked) != 1 or parked[0]["payload"] != "inválido" or parked[0]["properties"].get("delivery_mode") != 2:
             raise ValidationError("Mensagem inválida não foi preservada na quarentena")
@@ -285,7 +294,7 @@ class Harness:
             self.acquire("exhaustion")
             self.expire("exhaustion")
         self.dispatch("exhaustion")
-        wait_until(lambda: self.api("lookup", {"jobId": "exhaustion"})[1].get("kind") == "failed", "exhaustão durável", processes=[self.media, self.worker])
+        wait_until(lambda: self.api("lookup", {"jobId": "exhaustion"})[1].get("kind") == "failed", "exhaustão durável", processes=self.monitored_processes())
         self.acknowledged(4)
         if self.sql("SELECT count(*) FROM execution_outcomes WHERE job_id='exhaustion' AND kind='failed' AND failure_code='attempts_exhausted'") != "1" or self.sql("SELECT count(*) FROM execution_reservations WHERE job_id='exhaustion'") != "2":
             raise ValidationError("Exhaustão não foi persistida ou excedeu o máximo")
@@ -298,7 +307,7 @@ class Harness:
                         raise ValidationError("Log de settlement perdeu identificador de jornada")
                 if not entry.get("requestId"):
                     raise ValidationError("Log de settlement sem requestId")
-        if list((self.root / "scratch").iterdir()):
+        if not self.workspace_is_empty():
             raise ValidationError("Workspace contém arquivos residuais")
         print("Coordenação real aprovada: outbox → RabbitMQ → worker → PostgreSQL/ZIP, duplicata, quarentena, lease expirado e máximo de tentativas.")
 

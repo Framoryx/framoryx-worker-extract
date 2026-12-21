@@ -8,7 +8,7 @@ O [contrato de coordenação HTTP/OpenAPI](docs/contracts/extraction-coordinatio
 
 O [guia de processamento real](docs/processamento-local.md) descreve seleção temporal, formatos, limites operacionais e os próximos critérios para validação em container e Kubernetes.
 
-Use `make help` para os comandos de desenvolvimento. `make local-test MEDIA_DIR=/caminho/framoryx-srv-media` prepara e valida a jornada coordenada com encerramento automático; `make kind-test` constrói a imagem e valida a extração manual no kind. `make test` e `make vet` executam as verificações Go. O Docker deve estar ativo; os alvos não iniciam Colima nem mantêm um laboratório permanente.
+Use `make help` para os comandos de desenvolvimento. `make local-test MEDIA_DIR=/caminho/framoryx-srv-media` prepara e valida a jornada coordenada com encerramento automático; `make kind-test MEDIA_DIR=/caminho/framoryx-srv-media` constrói as duas imagens e valida a jornada coordenada completa no kind. `make kind-extraction-test` mantém a prova de extração manual. `make test` e `make vet` executam as verificações Go. O Docker deve estar ativo; os alvos não iniciam Colima nem mantêm um laboratório permanente.
 
 ## Armazenamento local de vídeos e ZIPs
 
@@ -16,7 +16,7 @@ O [guia do perfil local](docs/local-storage.md) descreve as variáveis do perfil
 
 ## Executar localmente com Kubernetes
 
-O [guia de kind e kubectl](docs/kubernetes-local.md) contém o cluster local, os manifests Kustomize, a construção/carregamento da imagem e os comandos de operação. O ambiente usa uma réplica do worker e Grafana LGTM, com acesso por port-forward em loopback. Não inclui autoscaling/KEDA ou integrações de processamento. O fluxo Docker Compose abaixo continua disponível.
+O [guia de kind e kubectl](docs/kubernetes-local.md) contém o cluster local, os manifests Kustomize, a construção/carregamento da imagem e os comandos de operação. O laboratório coordenado reúne mídia, worker, PostgreSQL, RabbitMQ e Grafana LGTM, com serviços ClusterIP e acesso temporário em loopback. Há também um laboratório separado de extração manual. Não inclui autoscaling/KEDA. O fluxo Docker Compose abaixo continua disponível.
 
 ## Executar localmente com Grafana
 

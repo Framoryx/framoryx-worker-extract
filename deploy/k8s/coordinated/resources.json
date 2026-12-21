@@ -1,0 +1,910 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "worker-settings"
+      },
+      "data": {
+        "FRAMORYX_PROFILE": "local",
+        "FRAMORYX_LOCAL_STORAGE_ROOT": "/data",
+        "FRAMORYX_CONSUMER_ENABLED": "true",
+        "FRAMORYX_BROKER_QUEUE": "framoryx.extraction.requests",
+        "FRAMORYX_BROKER_QUARANTINE_QUEUE": "framoryx.extraction.quarantine",
+        "FRAMORYX_BROKER_CONSUMER_TAG": "kind-coordinated-worker",
+        "FRAMORYX_BROKER_RETRY_DELAY": "1s",
+        "FRAMORYX_BROKER_DIAL_TIMEOUT": "5s",
+        "FRAMORYX_BROKER_PUBLISH_TIMEOUT": "5s",
+        "FRAMORYX_BROKER_ACK_TIMEOUT": "2m",
+        "FRAMORYX_COORDINATION_BASE_URL": "https://media:8443",
+        "FRAMORYX_COORDINATION_REQUEST_TIMEOUT": "1s",
+        "FRAMORYX_COORDINATION_MAX_RESPONSE_BYTES": "65536",
+        "FRAMORYX_COORDINATION_CA_FILE": "/tls/ca.pem",
+        "FRAMORYX_COORDINATION_CERT_FILE": "/tls/client.pem",
+        "FRAMORYX_COORDINATION_KEY_FILE": "/tls/client.key",
+        "FRAMORYX_FFMPEG_EXECUTABLE": "/usr/bin/ffmpeg",
+        "FRAMORYX_FFPROBE_EXECUTABLE": "/usr/bin/ffprobe",
+        "FRAMORYX_PROCESSING_WORKSPACE": "/work",
+        "FRAMORYX_PROCESSING_MAX_INPUT_BYTES": "16777216",
+        "FRAMORYX_PROCESSING_MAX_FRAMES": "100",
+        "FRAMORYX_PROCESSING_TIMEOUT": "30s",
+        "FRAMORYX_PROCESSING_RENEW_INTERVAL": "500ms",
+        "FRAMORYX_PROCESSING_LEASE_MARGIN": "250ms",
+        "FRAMORYX_RECONCILIATION_TIMEOUT": "5s",
+        "FRAMORYX_RECONCILIATION_RETRY_INTERVAL": "100ms",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "http://grafana:4318",
+        "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+        "OTEL_METRIC_EXPORT_INTERVAL": "1000",
+        "OTEL_BSP_SCHEDULE_DELAY": "100",
+        "OTEL_RESOURCE_ATTRIBUTES": "service.namespace=framoryx,deployment.environment.name=local"
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "postgres",
+        "labels": {
+          "app.kubernetes.io/name": "postgres",
+          "app.kubernetes.io/part-of": "framoryx-local-validation"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app.kubernetes.io/name": "postgres"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app.kubernetes.io/name": "postgres",
+              "app.kubernetes.io/part-of": "framoryx-local-validation"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "terminationGracePeriodSeconds": 30,
+            "securityContext": {
+              "runAsNonRoot": true,
+              "runAsUser": 70,
+              "runAsGroup": 70,
+              "fsGroup": 70,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "containers": [
+              {
+                "name": "postgres",
+                "image": "postgres:18-alpine",
+                "imagePullPolicy": "IfNotPresent",
+                "env": [
+                  {
+                    "name": "POSTGRES_USER",
+                    "value": "framoryx"
+                  },
+                  {
+                    "name": "POSTGRES_DB",
+                    "value": "framoryx"
+                  },
+                  {
+                    "name": "PGDATA",
+                    "value": "/var/lib/postgresql/data/pgdata"
+                  },
+                  {
+                    "name": "POSTGRES_PASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "lab-credentials",
+                        "key": "database-password"
+                      }
+                    }
+                  }
+                ],
+                "ports": [
+                  {
+                    "name": "postgres",
+                    "containerPort": 5432
+                  }
+                ],
+                "volumeMounts": [
+                  {
+                    "name": "postgres-data",
+                    "mountPath": "/var/lib/postgresql",
+                    "readOnly": false
+                  },
+                  {
+                    "name": "postgres-run",
+                    "mountPath": "/var/run/postgresql",
+                    "readOnly": false
+                  },
+                  {
+                    "name": "postgres-tmp",
+                    "mountPath": "/tmp",
+                    "readOnly": false
+                  }
+                ],
+                "startupProbe": {
+                  "exec": {
+                    "command": [
+                      "pg_isready",
+                      "-U",
+                      "framoryx",
+                      "-d",
+                      "framoryx"
+                    ]
+                  },
+                  "periodSeconds": 3,
+                  "timeoutSeconds": 3,
+                  "failureThreshold": 60
+                },
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "pg_isready",
+                      "-U",
+                      "framoryx",
+                      "-d",
+                      "framoryx"
+                    ]
+                  },
+                  "periodSeconds": 3,
+                  "timeoutSeconds": 3,
+                  "failureThreshold": 60
+                },
+                "resources": {
+                  "requests": {
+                    "cpu": "100m",
+                    "memory": "128Mi",
+                    "ephemeral-storage": "128Mi"
+                  },
+                  "limits": {
+                    "cpu": "1000m",
+                    "memory": "512Mi",
+                    "ephemeral-storage": "1Gi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  }
+                }
+              }
+            ],
+            "volumes": [
+              {
+                "name": "postgres-data",
+                "emptyDir": {
+                  "sizeLimit": "512Mi"
+                }
+              },
+              {
+                "name": "postgres-run",
+                "emptyDir": {
+                  "sizeLimit": "32Mi"
+                }
+              },
+              {
+                "name": "postgres-tmp",
+                "emptyDir": {
+                  "sizeLimit": "64Mi"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "postgres"
+      },
+      "spec": {
+        "type": "ClusterIP",
+        "selector": {
+          "app.kubernetes.io/name": "postgres"
+        },
+        "ports": [
+          {
+            "name": "postgres",
+            "port": 5432,
+            "targetPort": 5432
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "rabbitmq",
+        "labels": {
+          "app.kubernetes.io/name": "rabbitmq",
+          "app.kubernetes.io/part-of": "framoryx-local-validation"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app.kubernetes.io/name": "rabbitmq"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app.kubernetes.io/name": "rabbitmq",
+              "app.kubernetes.io/part-of": "framoryx-local-validation"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "terminationGracePeriodSeconds": 30,
+            "securityContext": {
+              "runAsNonRoot": true,
+              "runAsUser": 100,
+              "runAsGroup": 101,
+              "fsGroup": 101,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "containers": [
+              {
+                "name": "rabbitmq",
+                "image": "rabbitmq:4.4.1-management-alpine",
+                "imagePullPolicy": "IfNotPresent",
+                "env": [
+                  {
+                    "name": "RABBITMQ_DEFAULT_USER",
+                    "value": "framoryx"
+                  },
+                  {
+                    "name": "RABBITMQ_DEFAULT_PASS",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "lab-credentials",
+                        "key": "broker-password"
+                      }
+                    }
+                  },
+                  {
+                    "name": "RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS",
+                    "value": "-rabbit consumer_timeout 120000"
+                  }
+                ],
+                "ports": [
+                  {
+                    "name": "amqp",
+                    "containerPort": 5672
+                  },
+                  {
+                    "name": "management",
+                    "containerPort": 15672
+                  }
+                ],
+                "volumeMounts": [
+                  {
+                    "name": "rabbit-data",
+                    "mountPath": "/var/lib/rabbitmq",
+                    "readOnly": false
+                  },
+                  {
+                    "name": "rabbit-logs",
+                    "mountPath": "/var/log/rabbitmq",
+                    "readOnly": false
+                  },
+                  {
+                    "name": "rabbit-tmp",
+                    "mountPath": "/tmp",
+                    "readOnly": false
+                  }
+                ],
+                "startupProbe": {
+                  "exec": {
+                    "command": [
+                      "rabbitmq-diagnostics",
+                      "-q",
+                      "check_running"
+                    ]
+                  },
+                  "periodSeconds": 3,
+                  "timeoutSeconds": 3,
+                  "failureThreshold": 60
+                },
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "rabbitmq-diagnostics",
+                      "-q",
+                      "check_running"
+                    ]
+                  },
+                  "periodSeconds": 3,
+                  "timeoutSeconds": 3,
+                  "failureThreshold": 60
+                },
+                "resources": {
+                  "requests": {
+                    "cpu": "100m",
+                    "memory": "256Mi",
+                    "ephemeral-storage": "128Mi"
+                  },
+                  "limits": {
+                    "cpu": "1000m",
+                    "memory": "768Mi",
+                    "ephemeral-storage": "1Gi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  }
+                }
+              }
+            ],
+            "volumes": [
+              {
+                "name": "rabbit-data",
+                "emptyDir": {
+                  "sizeLimit": "256Mi"
+                }
+              },
+              {
+                "name": "rabbit-logs",
+                "emptyDir": {
+                  "sizeLimit": "64Mi"
+                }
+              },
+              {
+                "name": "rabbit-tmp",
+                "emptyDir": {
+                  "sizeLimit": "64Mi"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "rabbitmq"
+      },
+      "spec": {
+        "type": "ClusterIP",
+        "selector": {
+          "app.kubernetes.io/name": "rabbitmq"
+        },
+        "ports": [
+          {
+            "name": "amqp",
+            "port": 5672,
+            "targetPort": 5672
+          },
+          {
+            "name": "management",
+            "port": 15672,
+            "targetPort": 15672
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "media",
+        "labels": {
+          "app.kubernetes.io/name": "media",
+          "app.kubernetes.io/part-of": "framoryx-local-validation"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app.kubernetes.io/name": "media"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app.kubernetes.io/name": "media",
+              "app.kubernetes.io/part-of": "framoryx-local-validation"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "terminationGracePeriodSeconds": 30,
+            "securityContext": {
+              "runAsNonRoot": true,
+              "runAsUser": 65532,
+              "runAsGroup": 65532,
+              "fsGroup": 65532,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "containers": [
+              {
+                "name": "media",
+                "image": "framoryx-srv-media:coordinated",
+                "imagePullPolicy": "Never",
+                "env": [
+                  {
+                    "name": "SERVER_PORT",
+                    "value": "8443"
+                  },
+                  {
+                    "name": "SERVER_ADDRESS",
+                    "value": "0.0.0.0"
+                  },
+                  {
+                    "name": "SERVER_SSL_ENABLED",
+                    "value": "true"
+                  },
+                  {
+                    "name": "SERVER_SSL_KEYSTORE",
+                    "value": "/tls/server.p12"
+                  },
+                  {
+                    "name": "SERVER_SSL_KEYSTORETYPE",
+                    "value": "PKCS12"
+                  },
+                  {
+                    "name": "SERVER_SSL_TRUSTSTORE",
+                    "value": "/tls/trust.p12"
+                  },
+                  {
+                    "name": "SERVER_SSL_TRUSTSTORETYPE",
+                    "value": "PKCS12"
+                  },
+                  {
+                    "name": "SERVER_SSL_CLIENTAUTH",
+                    "value": "need"
+                  },
+                  {
+                    "name": "DATABASE_URL",
+                    "value": "jdbc:postgresql://postgres:5432/framoryx"
+                  },
+                  {
+                    "name": "DATABASE_USERNAME",
+                    "value": "framoryx"
+                  },
+                  {
+                    "name": "DATABASE_POOL_MAX_SIZE",
+                    "value": "2"
+                  },
+                  {
+                    "name": "DATABASE_POOL_MIN_IDLE",
+                    "value": "1"
+                  },
+                  {
+                    "name": "RABBIT_MQ_HOST",
+                    "value": "rabbitmq"
+                  },
+                  {
+                    "name": "RABBIT_MQ_PORT",
+                    "value": "5672"
+                  },
+                  {
+                    "name": "RABBIT_MQ_USERNAME",
+                    "value": "framoryx"
+                  },
+                  {
+                    "name": "OUTBOX_RELAY_ENABLED",
+                    "value": "true"
+                  },
+                  {
+                    "name": "OUTBOX_POLL_INTERVAL",
+                    "value": "100ms"
+                  },
+                  {
+                    "name": "OUTBOX_CLAIM_DURATION",
+                    "value": "15s"
+                  },
+                  {
+                    "name": "OUTBOX_RETRY_DELAY",
+                    "value": "1s"
+                  },
+                  {
+                    "name": "FRAMORYX_COORDINATION_ENABLED",
+                    "value": "true"
+                  },
+                  {
+                    "name": "FRAMORYX_COORDINATION_LEASEDURATION",
+                    "value": "3s"
+                  },
+                  {
+                    "name": "FRAMORYX_COORDINATION_ARCHIVEBUCKET",
+                    "value": "archives-local"
+                  },
+                  {
+                    "name": "FRAMORYX_COORDINATION_HTTP_ENABLED",
+                    "value": "true"
+                  },
+                  {
+                    "name": "FRAMORYX_COORDINATION_HTTP_OUTCOMESENABLED",
+                    "value": "true"
+                  },
+                  {
+                    "name": "FRAMORYX_COORDINATION_RECOVERY_ENABLED",
+                    "value": "true"
+                  },
+                  {
+                    "name": "FRAMORYX_COORDINATION_RECOVERY_MAXATTEMPTS",
+                    "value": "2"
+                  },
+                  {
+                    "name": "MANAGEMENT_OTLP_METRICS_EXPORT_URL",
+                    "value": "http://grafana:4318/v1/metrics"
+                  },
+                  {
+                    "name": "MANAGEMENT_OTLP_METRICS_EXPORT_STEP",
+                    "value": "1s"
+                  },
+                  {
+                    "name": "MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT",
+                    "value": "http://grafana:4318/v1/traces"
+                  },
+                  {
+                    "name": "OTEL_EXPORTER_OTLP_ENDPOINT",
+                    "value": "http://grafana:4318"
+                  },
+                  {
+                    "name": "OTEL_EXPORTER_OTLP_PROTOCOL",
+                    "value": "http/protobuf"
+                  },
+                  {
+                    "name": "SERVER_SSL_KEYSTOREPASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "lab-credentials",
+                        "key": "tls-store-password"
+                      }
+                    }
+                  },
+                  {
+                    "name": "SERVER_SSL_TRUSTSTOREPASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "lab-credentials",
+                        "key": "tls-store-password"
+                      }
+                    }
+                  },
+                  {
+                    "name": "DATABASE_PASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "lab-credentials",
+                        "key": "database-password"
+                      }
+                    }
+                  },
+                  {
+                    "name": "RABBIT_MQ_PASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "lab-credentials",
+                        "key": "broker-password"
+                      }
+                    }
+                  }
+                ],
+                "args": [
+                  "--framoryx.coordination.http.executors[0]=spiffe://framoryx.local/worker-test"
+                ],
+                "ports": [
+                  {
+                    "name": "https",
+                    "containerPort": 8443
+                  }
+                ],
+                "volumeMounts": [
+                  {
+                    "name": "media-tls",
+                    "mountPath": "/tls",
+                    "readOnly": true
+                  },
+                  {
+                    "name": "media-tmp",
+                    "mountPath": "/tmp",
+                    "readOnly": false
+                  }
+                ],
+                "startupProbe": {
+                  "tcpSocket": {
+                    "port": "https"
+                  },
+                  "periodSeconds": 3,
+                  "timeoutSeconds": 3,
+                  "failureThreshold": 60
+                },
+                "readinessProbe": {
+                  "tcpSocket": {
+                    "port": "https"
+                  },
+                  "periodSeconds": 3,
+                  "timeoutSeconds": 3
+                },
+                "resources": {
+                  "requests": {
+                    "cpu": "200m",
+                    "memory": "384Mi",
+                    "ephemeral-storage": "128Mi"
+                  },
+                  "limits": {
+                    "cpu": "1500m",
+                    "memory": "1Gi",
+                    "ephemeral-storage": "1Gi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  }
+                }
+              }
+            ],
+            "volumes": [
+              {
+                "name": "media-tls",
+                "secret": {
+                  "secretName": "media-tls",
+                  "defaultMode": 288
+                }
+              },
+              {
+                "name": "media-tmp",
+                "emptyDir": {
+                  "sizeLimit": "256Mi"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "media"
+      },
+      "spec": {
+        "type": "ClusterIP",
+        "selector": {
+          "app.kubernetes.io/name": "media"
+        },
+        "ports": [
+          {
+            "name": "https",
+            "port": 8443,
+            "targetPort": 8443
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "worker-extract",
+        "labels": {
+          "app.kubernetes.io/name": "worker-extract",
+          "app.kubernetes.io/part-of": "framoryx-local-validation"
+        }
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app.kubernetes.io/name": "worker-extract"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app.kubernetes.io/name": "worker-extract",
+              "app.kubernetes.io/part-of": "framoryx-local-validation"
+            }
+          },
+          "spec": {
+            "automountServiceAccountToken": false,
+            "terminationGracePeriodSeconds": 30,
+            "securityContext": {
+              "runAsNonRoot": true,
+              "runAsUser": 65532,
+              "runAsGroup": 65532,
+              "fsGroup": 65532,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "containers": [
+              {
+                "name": "worker",
+                "image": "framoryx-worker-extract:coordinated",
+                "imagePullPolicy": "Never",
+                "envFrom": [
+                  {
+                    "configMapRef": {
+                      "name": "worker-settings"
+                    }
+                  }
+                ],
+                "env": [
+                  {
+                    "name": "FRAMORYX_BROKER_URL",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "lab-credentials",
+                        "key": "worker-broker-uri"
+                      }
+                    }
+                  }
+                ],
+                "volumeMounts": [
+                  {
+                    "name": "worker-data",
+                    "mountPath": "/data",
+                    "readOnly": false
+                  },
+                  {
+                    "name": "worker-scratch",
+                    "mountPath": "/work",
+                    "readOnly": false
+                  },
+                  {
+                    "name": "worker-tls",
+                    "mountPath": "/tls",
+                    "readOnly": true
+                  }
+                ],
+                "resources": {
+                  "requests": {
+                    "cpu": "100m",
+                    "memory": "128Mi",
+                    "ephemeral-storage": "128Mi"
+                  },
+                  "limits": {
+                    "cpu": "1500m",
+                    "memory": "512Mi",
+                    "ephemeral-storage": "1Gi"
+                  }
+                },
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  }
+                }
+              }
+            ],
+            "volumes": [
+              {
+                "name": "worker-data",
+                "emptyDir": {
+                  "sizeLimit": "128Mi"
+                }
+              },
+              {
+                "name": "worker-scratch",
+                "emptyDir": {
+                  "sizeLimit": "128Mi"
+                }
+              },
+              {
+                "name": "worker-tls",
+                "secret": {
+                  "secretName": "worker-tls",
+                  "defaultMode": 288
+                }
+              },
+              {
+                "name": "video-fixture",
+                "configMap": {
+                  "name": "video-fixture",
+                  "defaultMode": 292
+                }
+              }
+            ],
+            "initContainers": [
+              {
+                "name": "import-source",
+                "image": "framoryx-worker-extract:coordinated",
+                "imagePullPolicy": "Never",
+                "command": [
+                  "/bin/sh",
+                  "-ec",
+                  "exec /usr/local/bin/framoryx-worker-extract local-storage import-source --bucket videos-local --key video.mkv < /fixture/video.mkv"
+                ],
+                "env": [
+                  {
+                    "name": "FRAMORYX_PROFILE",
+                    "value": "local"
+                  },
+                  {
+                    "name": "FRAMORYX_LOCAL_STORAGE_ROOT",
+                    "value": "/data"
+                  }
+                ],
+                "volumeMounts": [
+                  {
+                    "name": "worker-data",
+                    "mountPath": "/data",
+                    "readOnly": false
+                  },
+                  {
+                    "name": "video-fixture",
+                    "mountPath": "/fixture",
+                    "readOnly": true
+                  }
+                ],
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  }
+                },
+                "resources": {
+                  "requests": {
+                    "cpu": "50m",
+                    "memory": "32Mi",
+                    "ephemeral-storage": "128Mi"
+                  },
+                  "limits": {
+                    "cpu": "500m",
+                    "memory": "128Mi",
+                    "ephemeral-storage": "1Gi"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
