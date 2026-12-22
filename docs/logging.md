@@ -13,10 +13,10 @@ O worker escreve um objeto JSON por linha em stdout, usando `log/slog` da biblio
 | `schema.version` | inteiro | Sempre `1` nesta versão |
 | `event` | string | Atributo `event` informado pelo chamador; `application.log` quando ausente |
 | `traceId`, `spanId` | string | Span ativo no `context.Context` do registro |
-| `correlationId`, `requestId` | string | Identificadores já presentes no contexto (`tracecontext`) |
+| `correlationId`, `journalId`, `sessionId`, `requestId` | string | Identificadores já presentes no contexto (`tracecontext`) |
 | `exception.type`, `exception.message` | string | Normalização de um erro real informado em `error`, `exception` ou `err` (bridge do SDK) |
 
-Os identificadores são omitidos quando não existem no contexto; o handler não gera valores. `journalId` e `sessionId` são nomes reservados para compatibilidade com o esquema compartilhado, mas o worker ainda não possui origem para eles e não os emite. `stack_trace` também é reservado: Go não fornece stack trace em `error`, e o handler não inventa um.
+Os identificadores são omitidos quando não existem no contexto; o handler não gera valores. Correlation, journal e session são extraídos de headers internos confiáveis e emitidos quando presentes; requestId é novo por entrega. Os quatro também enriquecem os spans pelos atributos de `tracecontext`. `stack_trace` também é reservado: Go não fornece stack trace em `error`, e o handler não inventa um.
 
 Os nomes `time`, `msg` e `service` do formato padrão do `slog` não são emitidos nem aceitos como sinônimos no nível raiz.
 
@@ -72,8 +72,11 @@ O bootstrap também encaminha diagnósticos do OpenTelemetry pelo bridge `logr`/
 
 Uma falha no encerramento da telemetria produz um único evento terminal `worker.stopped` com `failure`; o processo termina com código 1 sem repetir a exceção em outro evento.
 
-Os eventos de extração pertencem ao observador de infraestrutura `Telemetry.BeginExtraction`. Cada tentativa registra no máximo um término, mesmo com finalizações concorrentes, e usa o contexto da tentativa, com seu span e seus identificadores. O consumidor de mensagens ainda não está conectado ao bootstrap; portanto, o executável atual não emite eventos de extração. `extraction.succeeded` reflete o resultado informado ao observador e não comprova entrega ou disponibilidade do arquivo para o usuário.
+Os eventos de extração pertencem ao observador de infraestrutura `Telemetry.BeginExtraction`. Cada tentativa registra no máximo um término, mesmo com finalizações concorrentes, e usa o contexto da tentativa, com seu span e seus identificadores. O consumidor habilitado no perfil local emite esses eventos; o bootstrap ocioso padrão não inventa extrações. Duplicatas com resultado reconhecido não contam frames produzidos novamente. `extraction.succeeded` reflete o resultado informado ao observador e não comprova entrega ou disponibilidade do arquivo para o usuário.
 
 ## Consumo
+
+O adapter RabbitMQ registra `worker.delivery.acknowledged`, `worker.delivery.quarantined` e falhas de settlement no contexto devolvido pelo processamento; uma entrega malformada gera `worker.delivery.invalid`. O cliente HTTP centraliza os spans `coordination.<operação>` e registros `coordination.request.*` e inclui job/tentativa e IDs disponíveis sem registrar payloads, credenciais ou referências pessoais. Esses IDs entram nos logs e spans, nunca nas labels das métricas. Consulte o [fluxo coordenado](consumo-local.md).
+
 
 O script `scripts/ci/check-compose.py` valida cada linha dos logs do container pelo esquema acima e confirma `worker.started` no bootstrap e `worker.stopping`/`worker.stopped` após o `SIGTERM`. Este Compose não encaminha stdout ao Loki; a coleta permanece fora do escopo desta entrega.

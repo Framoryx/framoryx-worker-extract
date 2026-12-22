@@ -107,7 +107,7 @@ Falhas de processamento, limite, cancelamento e conflito retornam código difere
 
 ## Estado da validação e encerramento
 
-A suíte usa FFmpeg real para importar vídeo, executar `local-extract`, abrir o ZIP e recuperar o objeto. Isso valida a extração manual com armazenamento local. A jornada serviço de mídia → RabbitMQ → worker → status/ZIP ainda depende de ligar consumo e coordenação; o bootstrap sem argumentos continua aguardando trabalhos.
+A suíte usa FFmpeg real para importar vídeo, executar `local-extract`, abrir o ZIP e recuperar o objeto. Isso valida a extração manual com armazenamento local. A jornada técnica serviço de mídia → RabbitMQ → worker → desfecho/ZIP já está ligada ao bootstrap quando o consumidor é habilitado no perfil local e pode ser testada por `make kind-test`. Sem a flag de consumo, o processo aguarda encerramento. Os manifests manuais mantêm o consumidor desligado.
 
 A imagem já contém as ferramentas para extração manual no Kubernetes. A CI valida separadamente o runtime final em amd64/arm64 e o fluxo no kind, com encerramento dos recursos. O job Compose continua verificando armazenamento binário e conflito; o smoke específico verifica a extração real.
 
