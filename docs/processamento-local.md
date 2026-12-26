@@ -1,6 +1,6 @@
 # Processamento real de vídeo
 
-O adapter de FFmpeg implementa `ArchiveProcessor`, preservando o domínio e a porta existentes. O comando `local-extract` já aciona o processador no perfil local; a imagem final inclui FFmpeg e ffprobe pelo pacote Alpine fixado. Não representa integração Spring/RabbitMQ/S3.
+O adapter de FFmpeg implementa `ArchiveProcessor`, preservando o domínio e a porta existentes. O comando `local-extract` já aciona o processador no perfil local; a imagem final inclui FFmpeg e ffprobe pelo pacote Alpine fixado. O comando manual não atualiza o serviço de mídia; o consumidor supervisionado também usa esse adapter na jornada Spring/RabbitMQ, com storage local. S3 permanece pendente.
 
 ## Contrato
 
@@ -30,11 +30,11 @@ Cancelamento encerra e aguarda o subprocesso. Leituras de origem verificam conte
 
 Limites de frames são aplicados com parada antecipada da saída e verificação antes da montagem do ZIP. Limites de disco/memória/CPU/tempo do ambiente continuam necessários: origem, imagens e ZIP podem coexistir. Os valores atuais de scratch não prometem suporte a qualquer vídeo. O adapter não publica arquivo no storage quando o processamento falha.
 
-Um mesmo resultado não tem promessa de igualdade byte a byte entre builds, encoders ou arquiteturas. O armazenamento local mantém sua regra de conflito; uma futura execução por comando deve receber destino exclusivo, sem sobrescrever dados existentes.
+Um mesmo resultado não tem promessa de igualdade byte a byte entre builds, encoders ou arquiteturas. O armazenamento local mantém sua regra de conflito; a execução por comando deve receber destino exclusivo, sem sobrescrever dados existentes.
 
 ## Validação e disponibilidade
 
-O job específico de processamento deve exigir ferramentas reais, com versão e checksum fixados; sua ausência causa falha. A suíte comum também testa configuração e falhas sem depender de FFmpeg instalado globalmente. A prova em container e Kubernetes depende dos próximos incrementos de comando local e imagem.
+O job específico de processamento deve exigir ferramentas reais, com versão e checksum fixados; sua ausência causa falha. A suíte comum também testa configuração e falhas sem depender de FFmpeg instalado globalmente. A CI já executa extração real na imagem em amd64/arm64 e no kind; a jornada coordenada completa usa as mesmas ferramentas, com a contraparte Spring e RabbitMQ reais.
 
 Referências: [FFmpeg](https://ffmpeg.org/ffmpeg.html), [filtros](https://ffmpeg.org/ffmpeg-filters.html) e [ffprobe](https://ffmpeg.org/ffprobe.html).
 
@@ -58,6 +58,6 @@ O script compila ferramentas isoladas, sem instalar globalmente. A versão, o ch
 2. Comando local: disponível como `local-extract` no host, com importação → processamento → armazenamento → recuperação do ZIP usando o perfil local, sem alterar status no serviço Spring. Veja o [guia de execução](local-storage.md#extração-manual-no-host).
 3. Imagem com FFmpeg e prova read-only/nonroot: o smoke em container e o laboratório kind estão na CI. Veja os comandos no [guia Kubernetes](kubernetes-local.md), incluindo encerramento automático e extração de vídeo próprio no pod.
 
-A jornada completa de solicitação no Spring → RabbitMQ → worker → status/ZIP exige ainda ligar consumo e coordenação e validar reentrega/recuperação. A prova manual de extração no pod não substitui essa integração.
+A jornada técnica Spring → RabbitMQ → worker → desfecho/ZIP está disponível por `make kind-test MEDIA_DIR=/caminho/framoryx-srv-media`, incluindo duplicata, quarentena, recuperação após lease expirado e esgotamento de tentativas. Ela prepara fixtures internas; API pública de solicitação/download e armazenamento S3 continuam pendentes. A prova manual e a prova coordenada têm escopos distintos.
 
 A equivalência entre PTS/timebase da trilha inspecionada e do filtro de extração é uma premissa validada pelas fixtures dos containers testados; formatos e builds adicionais exigem nova prova. O processamento atual faz uma inspeção leve, uma varredura completa e uma extração por trecho; otimizações de seek ficam para medição posterior.

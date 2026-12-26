@@ -191,6 +191,6 @@ Esses comandos removem somente o namespace e o cluster dedicados. Não use limpe
 
 A CI separa os builds e scans das imagens amd64/arm64, o smoke de extração no container de cada arquitetura e o laboratório kind com validação no API server e teardown. Consulte o resultado da revisão exata no GitHub; um manifest renderizado sozinho não comprova execução do fluxo.
 
-A prova coordenada cobre a jornada técnica Spring/RabbitMQ, segurança dos pods e ZIP por `kubectl exec`, seguida da remoção do cluster. O laboratório manual abaixo cobre somente extração. Nenhum deles configura coleta automática de logs no Loki ou substitui validação de carga. O job Compose existente cobre ingestão OTLP/Grafana separadamente. O teste em CI não significa que o daemon Docker esteja disponível no host do desenvolvedor.
+A prova coordenada cobre a jornada técnica Spring/RabbitMQ, segurança dos pods e ZIP por `kubectl exec`, seguida da remoção do cluster. O laboratório manual descrito nas seções anteriores cobre somente extração. Nenhum deles configura coleta automática de logs no Loki ou substitui validação de carga. O job Compose existente cobre ingestão OTLP/Grafana separadamente. O teste em CI não significa que o daemon Docker esteja disponível no host do desenvolvedor.
 
 Para testes automatizados, prefira o validador com encerramento automático. No laboratório manual, interrompa todos os port-forwards com Ctrl+C e execute a seção de encerramento antes de terminar. Não use limpeza global ou pare recursos de outros ambientes.

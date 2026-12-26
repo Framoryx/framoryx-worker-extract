@@ -1,14 +1,14 @@
 # RFC 0001 Execução de extrações e persistência
 
-Estado em 20/12/2026: processamento FFmpeg e storage local implementados; consumidor RabbitMQ e supervisão de lease ligados ao bootstrap por habilitação explícita no perfil local. Serviço de mídia com PostgreSQL, aquisição recuperável e desfechos HTTP opt-in protegidos por mTLS. Consulte a [ADR de consumo supervisionado](../adrs/0001-consumo-supervisionado.md) e o [guia integrado](../consumo-local.md). Os registros datados abaixo preservam o histórico da proposta; D7/D8 foram confirmados nesta atualização.
+Estado em 21/12/2026: processamento FFmpeg e storage local implementados; consumidor RabbitMQ e supervisão de lease ligados ao bootstrap por habilitação explícita no perfil local. Serviço de mídia com PostgreSQL, aquisição recuperável e desfechos HTTP opt-in protegidos por mTLS. Consulte a [ADR de consumo supervisionado](../adrs/0001-consumo-supervisionado.md) e o [guia integrado](../consumo-local.md). As recomendações iniciais foram elaboradas antes das integrações. Este RFC registra sua evolução: D1 a D8 estão adotadas no recorte técnico atual; D9 está implementada no armazenamento local e continua pendente de comprovação em S3. Alternativas não selecionadas permanecem identificadas como propostas, sem substituir as decisões aceitas. A jornada coordenada completa no kind passou nos 29 checks da entrega do laboratório, com limpeza dos recursos próprios; consulte o [guia Kubernetes](../kubernetes-local.md).
 
-O plano delimita o contrato de execução entre o serviço de negócio em Spring e o worker Go, antes de conectar mensageria e processamento real. O domínio representa os modos e trechos escolhidos, e a aplicação orquestra aquisição, produção, upload e confirmação por portas testadas com dependências simuladas. Metadados e tentativas permanecem sob responsabilidade da contraparte de negócio; nenhuma implementação remota foi adicionada.
+A proposta original delimitou o contrato de execução entre o serviço de negócio em Spring e o worker Go antes da integração. Hoje o domínio representa modos e trechos, a aplicação mantém a orquestração por portas e a composição local conecta RabbitMQ, coordenação HTTP com mTLS, FFmpeg e armazenamento no worker. Testes isolados usam dependências simuladas; os laboratórios host e kind também usam a contraparte real. Metadados e tentativas permanecem sob responsabilidade exclusiva do serviço de mídia.
 
 Após o merge e a autorização de continuidade, o primeiro incremento aplica D4/D6: resultado lógico único e validação de saída com frames e tamanho de ZIP positivos. Para D5 foram confirmados intervalo configurável e positivo, ordem cronológica e rejeição de sobreposições. O contrato de domínio exige modo explícito e ao menos um trecho [Start, End), com início incluído e fim excluído; trechos adjacentes são válidos. A validação não ordena nem une seleções. O modo de todos os frames exige intervalo de amostragem zero, pois esse parâmetro não se aplica a ele.
 
-Esta confirmação não fecha contratos de transporte, limites operacionais, recuperação ou integrações das etapas seguintes. A representação com `time.Duration` não promete precisão de FFmpeg nem decide como quadros serão mapeados para timestamps.
+A confirmação inicial não definiu limites de produto. Posteriormente, transporte HTTP, mTLS, recuperação e mapeamento temporal foram implementados conforme as seções atuais. A representação com `time.Duration` valida parâmetros, enquanto o adapter FFmpeg realiza a seleção temporal pelo contrato descrito abaixo.
 
-Em 28/11/2026 foi autorizada a elaboração do [contrato HTTP/OpenAPI de coordenação](../contracts/extraction-coordination.md), com aquisição, consulta, renovação, conclusão e registro de falha. A versão `0.1.0-draft` torna rotas, payloads, erros e semântica revisáveis; não implementa a contraparte Spring ou um adapter HTTP e não fecha banco, broker, autenticação, prazos de lease ou política de repetição. A especificação exige revisão própria do ciclo de vida porque as portas atuais não oferecem consulta, renovação e relato de falha.
+Em 28/11/2026 foi autorizada a elaboração do [contrato HTTP/OpenAPI de coordenação](../contracts/extraction-coordination.md), com aquisição, consulta, renovação, conclusão e registro de falha. A versão inicial `0.1.0-draft` apenas documentava rotas e payloads. A versão atual `0.2.0-draft`, os adapters HTTP e a contraparte Spring implementam as cinco operações. A composição supervisionada acrescenta consulta, renovação e relato de falha ao executor original, sem misturar transporte ou broker ao domínio. Prazos e máximo de tentativas continuam explícitos por ambiente.
 
 ## Contraparte Spring
 
@@ -21,17 +21,17 @@ O serviço de negócio existe no repositório `Framoryx/framoryx-srv-media`. As 
 | `docs/adrs/0003-contexto-duravel.md` | Contexto de rastreabilidade gravado com a intenção e restaurado na publicação | Aceita; implementada no fluxo interno |
 | `docs/rfcs/0001-solicitacao-outbox.md` | Solicitação interna, claim, lease técnico de publicação, desfechos e duplicatas | Implementado no fluxo interno |
 | `docs/adrs/0004-aquisicao-execucao.md` | Aquisição/consulta com reserva e relógio PostgreSQL | Implementação interna, desligada por padrão |
-| `docs/adrs/0005-desfechos-execucao.md` e `docs/rfcs/0003-ciclo-execucao.md` | Renovação, conclusão única e falha idempotente | Implementação interna; novos testes PostgreSQL aguardam execução |
+| `docs/adrs/0005-desfechos-execucao.md` e `docs/rfcs/0003-ciclo-execucao.md` | Renovação, conclusão única e falha idempotente | Implementação interna e HTTP opt-in; testes PostgreSQL e jornada cruzada executados |
 | `docs/contracts/extraction-requested-v1.md` | Mensagem AMQP `{schemaVersion, jobId}` e headers | Publisher implementado |
 
-Esses documentos aplicam parte de D1 e a recomendação de outbox desta seção de persistência. Eles **não** decidem D2, D3, D7, D8 ou D9, não implementam coordenação HTTP nem o consumidor do worker. Tentativas, lease e registros únicos de conclusão/falha existem internamente no Spring pelas ADRs 0004/0005; disponibilidade física e efeitos de publicação do resultado continuam pendentes. As linhas da tabela de decisões abaixo continuam com o estado descrito nela.
+D1 a D3 e D7/D8 foram adotadas pelas entregas posteriores: HTTP com identidade mTLS, tentativa atribuída pelo serviço, ACK após desfecho durável e recuperação de lease expirado no acquire. A contraparte complementa esse histórico com as ADRs `0006-coordenacao-mtls.md` e `0007-recuperacao-ack-duravel.md`. O consumidor do worker já está implementado e desligado por padrão. Disponibilidade pública, storage remoto e efeitos de publicação do resultado continuam pendentes; a conclusão técnica não cria `ZipArchive`.
 
-Consequências para o futuro consumidor, válidas enquanto as decisões pendentes não mudarem:
+Consequências aplicadas ao consumidor atual:
 
 - A mesma mensagem pode chegar mais de uma vez com o mesmo `message_id`, inclusive depois de confirmada pelo broker. O consumidor precisa ser idempotente e consultar a coordenação; `message_id` não é chave de aquisição nem autorização.
 - O lease técnico usado pelo relay para publicar não é a reserva de execução descrita em [Coordenação da execução](#coordenação-da-execução).
 - Confirmação de publicação não indica que o job foi adquirido, processado ou que um ZIP existe.
-- A mensagem pode trazer `x-correlation-id`, `x-journal-id`, `x-session-id` e W3C `traceparent`/`tracestate`. O worker hoje aceita `correlationId` somente como UUID e não modela `journalId` nem `sessionId`; essa interoperabilidade continua pendente.
+- A mensagem pode trazer `x-correlation-id`, `x-journal-id`, `x-session-id` e W3C `traceparent`/`tracestate`. O adapter de consumo restaura esses identificadores em contexto, logs e atributos de spans; `requestId` é gerado localmente. O domínio não recebe esses campos como regra de negócio.
 
 ## Aplicação testável
 
@@ -49,19 +49,19 @@ O contexto recebido é propagado às portas, com verificação de cancelamento e
 
 Ausência de resultado no retorno não prova ausência de bytes remotos: um upload pode falhar ou devolver um recibo inválido depois de produzir efeitos. Confirmar disponibilidade, garantir unicidade e recuperar essa janela continuam sendo responsabilidades dos contratos remotos das etapas seguintes. Os testes de duplicatas verificam os desfechos contratados da porta de coordenação, sem simular uma garantia distribuída de execução única.
 
-## Decisões para avaliação
+## Decisões e estado atual
 
 | Decisão | Recomendação e alternativa | Consequência e etapa bloqueada |
 |---|---|---|
-| D1 Propriedade dos dados | Serviço Spring persiste metadados e transições; alternativa de dois escritores não recomendada | Mantém consistente o bloqueio de expiração manual com trabalhos pendentes; necessária antes da coordenação |
-| D2 Retorno de execução | HTTP com consulta e repetição idempotentes; eventos de resultado como alternativa | HTTP depende da disponibilidade do serviço; eventos exigem recuperação durável da publicação e consumo idempotente |
-| D3 Identidade de tentativa | Serviço atribui a tentativa na aquisição; worker gera somente uma chave estável para repetir essa aquisição | Duplicatas de entrega não viram novas tentativas; necessária antes das portas de coordenação |
-| D4 Unidade de resultado | Confirmado para o incremento: um ZIP por solicitação com todos os trechos | Modelo mantém resultado lógico singular; a unicidade oficial por job depende da persistência/coordenação da etapa 3; geração do ZIP ainda será implementada |
-| D5 Amostragem e todos os frames | Confirmados modos explícitos, frequência configurável e positiva, ordem cronológica e ausência de sobreposição | Implementados na validação do domínio; precisão operacional e limites de produto permanecem pendentes |
+| D1 Propriedade dos dados | Adotada: serviço Spring persiste metadados e transições; worker não escreve no banco | Autoridade única implementada para metadados técnicos; regras públicas de expiração seguem no escopo futuro |
+| D2 Retorno de execução | Adotada: HTTP com mTLS, consulta e repetição idempotentes; eventos de resultado não selecionados | HTTP depende da disponibilidade do serviço; eventos exigem recuperação durável da publicação e consumo idempotente |
+| D3 Identidade de tentativa | Adotada: serviço atribui a tentativa; worker gera chave aleatória por entrega, estável nas repetições da mesma aquisição | Duplicatas consultam o estado durável; chave de aquisição não concede autorização nem substitui messageId |
+| D4 Unidade de resultado | Confirmado para o incremento: um ZIP por solicitação com todos os trechos | Modelo mantém resultado lógico singular; a unicidade oficial técnica é protegida pela coordenação; FFmpeg e ZIP já implementados no perfil local |
+| D5 Amostragem e todos os frames | Confirmados modos explícitos, frequência configurável e positiva, ordem cronológica e ausência de sobreposição | Implementados na validação do domínio; seleção operacional implementada conforme abaixo; limites de produto permanecem pendentes |
 | D6 Critério de sucesso | Confirmado para o incremento: rejeitar zero frames e ZIP com tamanho zero | Implementado na validação de resultado; não prova existência ou integridade física do objeto |
 | D7 Confirmação do broker | Confirmada: ACK somente após resultado ou falha aceitos duravelmente no serviço de mídia | Mensagem inválida exige publicação confirmada e roteada para quarentena antes do ACK; orçamento de execução deve caber no timeout real de consumo |
 | D8 Recuperação e repetição | Confirmada recuperação automática no acquire após lease expirado, com máximo explícito e configurável incluindo a primeira tentativa | Reserva e destino novos, histórico preservado; esgotamento vira falha durável. Falha explicitamente reportada é terminal; não há repetição automática de toda falha de processamento |
-| D9 Referência dos arquivos | Original fixado e destino exclusivo/recuperável por job e tentativa; alternativa depende de controle equivalente | Evita processar conteúdo alterado e sobrescrever resultado oficial; necessária antes do armazenamento |
+| D9 Referência dos arquivos | Adotada no perfil local: original preservado e destino exclusivo por tentativa; S3 e suas garantias remotas pendentes | Storage local impede sobrescrita e aceita referência sem versão; versionamento/imutabilidade e recuperação remotos exigem prova própria |
 
 PNG/JPEG continuam explícitos. Aliases ou formato padrão só precisam ser decididos se o contrato permitir omitir/normalizar o formato. Podem continuar adiados nesta avaliação: valores de timeout/lease e backoff, capacidade, limites de duração/resolução, qualidade de imagem, nomes de buckets, TTL de temporários e hospedagem. Cada valor precisa ser definido antes da respectiva integração; adiamento não significa capacidade ilimitada ou autorização para defaults arbitrários.
 
@@ -71,9 +71,9 @@ O worker possui [domínio de extração](../../internal/domain/extraction/), [ap
 
 `ExtractionOptions` distingue amostragem (`sampling`) e todos os frames (`all_frames`) com seleção explícita de trechos. `FrameInterval` é positivo no primeiro modo e zero no segundo. `VideoSegment.Validate` verifica início não negativo e fim posterior ao início; a seleção exige ordem cronológica e ausência de sobreposição. `ExtractionResult.Validate` exige quantidade de frames e tamanho de ZIP positivos, mantendo duração de processamento não negativa.
 
-O domínio verifica a estrutura dos trechos, sem consultar a duração real do vídeo; a compatibilidade com a mídia de origem será validada na execução. As demais seções continuam propondo responsabilidades, garantias e sequência de implementação, sem alterar dependências ou infraestrutura. A aprovação de uma direção arquitetural não define automaticamente os parâmetros de produto que aparecem como pendentes neste RFC.
+O domínio verifica a estrutura dos trechos, sem consultar a duração real do vídeo; a compatibilidade com a mídia de origem é validada pelo processador na execução. As seções seguintes distinguem o alvo de produto das responsabilidades técnicas implementadas, sem alterar dependências ou infraestrutura. A aprovação de uma direção arquitetural não define automaticamente os parâmetros de produto que aparecem como pendentes neste RFC.
 
-A grade de amostragem, incluindo se reinicia no início de cada trecho ou segue uma referência global, permanece pendente para a etapa 4. Um intervalo maior que o trecho continua representável; o executor deverá aplicar a convenção definida e verificar se há quadros selecionáveis. O início incluído é uma fronteira temporal, não a garantia de existir um quadro exatamente nesse timestamp. Sem frames, o resultado não pode ser aceito como concluído.
+A grade de amostragem reinicia no início de cada trecho: seleciona o primeiro frame em ou após cada instante e não repete o mesmo frame. Tempos começam em zero no início apresentado do vídeo e respeitam a rotação indicada pelo arquivo. Trecho além do fim ou sem frames gera erro. Essas regras foram confirmadas e implementadas no processador FFmpeg. Um intervalo maior que o trecho continua representável; o processador aplica a convenção definida e verifica se há quadros selecionáveis. O início incluído é uma fronteira temporal, não a garantia de existir um quadro exatamente nesse timestamp. Sem frames, o resultado não pode ser aceito como concluído.
 
 As seções de responsabilidades, persistência e coordenação descrevem um contrato entre aplicações; a ordem de implementação delimita o trabalho interno do worker e a contraparte necessária. A localização em `docs/rfcs/` é provisória: a organização oficial da documentação ainda precisa ser definida. O serviço Spring está em `Framoryx/framoryx-srv-media` e registra suas próprias decisões, conforme [Contraparte Spring](#contraparte-spring). Publicar aqui permite revisar o contrato junto ao código existente, sem determinar a quantidade de serviços nem substituir uma visão C4 do sistema.
 
@@ -104,7 +104,7 @@ Os módulos de vídeos e extrações podem começar no mesmo serviço Spring. Qu
 | Referência do original | Bucket, key e versão fixada; sem versionamento, exigir uma chave final imutável |
 | Referência do resultado | Destino exclusivo por job e tentativa, atribuído ou validado pelo serviço |
 
-O serviço gera os IDs de negócio e controla a tentativa vigente. A entrega do broker não constitui uma nova tentativa por si só: mensagens duplicadas devem consultar o estado existente. A representação externa dos IDs permanece pendente; o domínio atual somente rejeita valores vazios ou em branco.
+O serviço gera a identidade da tentativa e controla a tentativa vigente. A entrega do broker não constitui uma nova tentativa por si só: mensagens duplicadas devem consultar o estado existente. O contrato externo de coordenação define as identidades e o serviço gera a tentativa; a validação estrutural do domínio continua rejeitando IDs vazios ou em branco, sem impor um limite de produto adicional.
 
 O aviso de despacho identifica o job, sem atribuir por conta própria uma nova tentativa. O worker monta `ExtractionJob` após adquirir a execução e receber `attemptId`, origem e parâmetros autorizados. A chave de aquisição não é uma credencial e não substitui a identificação do executor autenticado. A idempotência distingue consulta/repetição da mesma aquisição de autorização para outro executor assumir a reserva.
 
@@ -112,7 +112,9 @@ O aviso de despacho identifica o job, sem atribuir por conta própria uma nova t
 
 `VersionID` opcional no tipo Go não significa aceitar um original mutável. A política deve fixar a versão ou impedir sobrescrita da chave aceita. Resultados de tentativas diferentes não compartilham um destino sobrescrevível. Na mesma tentativa, repetir um upload não pode alterar um objeto já confirmado: reutilizar um artefato validado ou iniciar outra tentativa exige a autorização correspondente. Uma chave determinística auxilia localização e recuperação, mas não prova equivalência dos bytes. Os nomes concretos de buckets e prefixos serão definidos com o adapter de armazenamento.
 
-## Momentos de persistência
+## Momentos de persistência: alvo de produto e recorte implementado
+
+A tabela descreve o ciclo de vida pretendido do produto, não uma API pública já entregue. No recorte atual estão implementados cadastro técnico, aceite interno de job/outbox, reserva, renovação e desfecho técnico. Sessão pública de upload, aceite físico remoto, disponibilidade/validade de `ZipArchive`, notificações e limpeza de órfãos permanecem pendentes.
 
 | Momento | Registro durável sob responsabilidade do serviço |
 |---|---|
@@ -128,11 +130,11 @@ O registro da solicitação antecede a existência física do ZIP. A disponibili
 
 O aceite de um job e a intenção de publicá-lo devem fazer parte da mesma transação. Um publicador posterior envia essa intenção ao broker e registra a confirmação, tolerando repetição. O padrão [transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html) trata a janela entre commit no banco e envio da mensagem; não torna banco, broker e armazenamento uma única transação.
 
-No serviço Spring, essa recomendação foi adotada para o despacho da solicitação (ADR 0002 e RFC 0001 daquele repositório): job, trechos e intenção em uma transação, relay fora dela e entrega pelo menos uma vez. A persistência de reservas e desfechos foi implementada internamente pelas ADRs 0004/0005 do serviço; ela ainda não expõe o contrato HTTP completo nem disponibiliza fisicamente o ZIP.
+No serviço Spring, essa recomendação foi adotada para o despacho da solicitação (ADR 0002 e RFC 0001 daquele repositório): job, trechos e intenção em uma transação, relay fora dela e entrega pelo menos uma vez. A persistência de reservas e desfechos foi implementada internamente pelas ADRs 0004/0005 do serviço; ela já expõe as cinco operações HTTP com mTLS quando habilitadas. O ZIP é recuperável no storage local do worker, sem disponibilidade pública ou garantia de armazenamento S3.
 
 ## Coordenação da execução
 
-A recomendação inicial é um contrato interno de operações explícitas com resposta de aceite durável. A elaboração HTTP foi autorizada; a [especificação OpenAPI](../contracts/extraction-coordination.openapi.yaml) propõe rotas, payloads e códigos para revisão. As garantias abaixo continuam dependendo da implementação transacional da contraparte, sem serviço remoto criado nesta entrega.
+O contrato adotado usa operações internas explícitas com aceite durável. A [especificação OpenAPI](../contracts/extraction-coordination.openapi.yaml) descreve as cinco operações implementadas pela contraparte transacional Spring e pelo adapter Go. A composição usa TLS mútuo e identidade derivada do certificado; HTTP e operações de desfecho são opt-in no serviço. As garantias abaixo se referem ao estado técnico persistido, não à publicação de um recurso de download.
 
 | Operação | Garantia necessária |
 |---|---|
@@ -140,7 +142,7 @@ A recomendação inicial é um contrato interno de operações explícitas com r
 | Consultar execução | Permitir descobrir o resultado de uma chamada cuja resposta se perdeu, sem iniciar outra tentativa implicitamente |
 | Renovar tentativa | Prorrogar somente a tentativa ainda vigente, usando o relógio do serviço como autoridade |
 | Confirmar resultado | Validar identidade, referência e critérios de sucesso; persistir resultado e estado na mesma transação; repetir a mesma confirmação sem duplicar efeitos |
-| Informar falha | Encerrar/classificar a tentativa válida sem converter automaticamente toda falha em falha definitiva do job |
+| Informar falha | Persistir a falha técnica da tentativa válida; falha reportada é terminal nesta etapa, enquanto interrupção sem desfecho pode ser recuperada após expiração |
 
 A reserva temporária de execução, ou lease, precisa expirar e ser recuperável. A transação que aceita um resultado verifica a tentativa vigente e sua autorização. Uma confirmação antiga ou uma renovação atrasada não reativa uma tentativa substituída. O worker interrompe novas operações quando perde a autorização; a checagem no serviço protege o resultado mesmo se o processo antigo demorar a parar.
 
@@ -152,11 +154,11 @@ Eventos de resultado são uma alternativa ao retorno por HTTP. Eles exigem publi
 
 ## Despacho e confirmação do broker
 
-O serviço Spring já implementa o publisher com RabbitMQ, publisher confirms e publicação `mandatory`. Versão do broker e tipo de fila continuam não escolhidos, e as recomendações abaixo sobre ACK de consumo seguem pendentes (D7).
+O serviço Spring já implementa o publisher com RabbitMQ, publisher confirms e publicação `mandatory`. O laboratório usa RabbitMQ 4.4.1 e filas duráveis configuradas antes do consumo. Isso não define versão ou tipo de fila de produção; Amazon MQ exige validação própria de compatibilidade e orçamentos. D7 foi confirmada e implementada.
 
-A recomendação inicial é confirmar consumo somente após o serviço aceitar duravelmente o resultado ou uma falha definitiva. Assim, a mensagem permanece disponível para repetição até existir um desfecho oficial. Quando uma duplicata chega e o job já terminou, o estado durável permite confirmá-la sem executar novamente.
+A regra adotada confirma consumo somente após o serviço aceitar duravelmente o resultado ou uma falha definitiva. Assim, a mensagem permanece disponível para repetição até existir um desfecho oficial. Quando uma duplicata chega e o job já terminou, o estado durável permite confirmá-la sem executar novamente.
 
-Essa opção exige compatibilidade entre duração dos trabalhos e janela de entrega do broker. A definição adiada dos limites de duração/resolução e as medições do processamento bloqueiam essa verificação antes da etapa de consumo real. Caso RabbitMQ seja adotado, seu [timeout de confirmação de consumo](https://www.rabbitmq.com/docs/consumers#acknowledgement-timeout) deve ser verificado para a versão/tipo de fila escolhidos. Renovar o lease no serviço ou manter o heartbeat da conexão não deve ser tratado como extensão desse timeout de entrega.
+Essa opção exige compatibilidade entre duração dos trabalhos e janela de entrega do broker. Os orçamentos explícitos do laboratório foram verificados; dimensionamento de produção exige limites operacionais e medições próprios. No RabbitMQ adotado, seu [timeout de confirmação de consumo](https://www.rabbitmq.com/docs/consumers#acknowledgement-timeout) deve ser verificado para a versão/tipo de fila escolhidos. Renovar o lease no serviço ou manter o heartbeat da conexão não deve ser tratado como extensão desse timeout de entrega.
 
 Uma alternativa para trabalhos longos é tratar a mensagem como aviso e confirmar consumo após aquisição durável. Ela permanece indisponível até que a contraparte real implemente aquisição, recuperação de reservas expiradas e novo despacho duráveis e testados. O lease isoladamente não recupera um job depois que a mensagem foi removida. Não habilitar essa alternativa antecipada com apenas simuladores ou sem comprovar a recuperação.
 
@@ -170,9 +172,9 @@ No exemplo do RabbitMQ, [publisher confirms e consumer acknowledgements](https:/
 |---|---|
 | Job salvo e envio ao broker falha | Manter intenção durável; repetir despacho com a mesma identidade do job e da mensagem (implementado no relay interno Spring, desabilitado por padrão) |
 | Aquisição foi aceita e resposta se perdeu | Consultar/repetir aquisição com identidade idempotente; não criar tentativa concorrente |
-| Worker cai antes de concluir | Expirar a autorização; serviço agenda recuperação durável conforme política de tentativas |
+| Worker cai antes de concluir | Expirar a autorização; serviço recupera no próximo acquire após lease expirado, sob lock e relógio PostgreSQL, respeitando o máximo configurado |
 | ZIP enviado e resposta de conclusão se perde | Consultar estado e repetir a mesma conclusão; não reexecutar enquanto o resultado durável puder ser confirmado |
-| Worker cai após upload e antes de reportar | O serviço não declara sucesso pela mera presença do objeto; recupera a tentativa ou agenda nova tentativa e trata o objeto antigo como candidato a órfão |
+| Worker cai após upload e antes de reportar | O serviço não declara sucesso pela mera presença do objeto; autoriza outra tentativa no acquire após expiração e trata o objeto antigo como candidato a órfão; limpeza remota permanece pendente |
 | Tentativa antiga termina depois da substituta | Rejeitar conclusão antiga; manter o artefato oficial protegido contra sobrescrita |
 | Banco/serviço indisponível na conclusão | Preservar a possibilidade de recuperar o trabalho e repetir a confirmação; falha de comunicação não prova falha do processamento |
 
@@ -180,23 +182,21 @@ Após reinício, memória e disco temporário do worker não são fontes de esta
 
 A proposta inicial admite reprocessar em outra tentativa quando essas evidências não existirem. A política de tentativas deve impedir abandono silencioso; o resultado antigo não pode ser tornado oficial após a substituição. Um checkpoint ou manifesto durável para reduzir reprocessamentos pode ser acrescentado depois, sem pressupor banco próprio do worker. A remoção de órfãos verifica tentativa vigente, resultado oficial e operações ainda em andamento antes de excluir objetos; suas janelas operacionais serão definidas com o armazenamento.
 
-## Ordem proposta de implementação
+## Evolução da ordem de implementação
 
-Cada etapa abaixo pode originar um PR próprio após aprovação do seu recorte. Dependências simuladas verificam a orquestração; não representam integração real.
+A sequência original foi domínio → aplicação por portas → persistência/coordenação → adapters → despacho e composição. Os incrementos abaixo concretizam esse histórico; sua conclusão local não equivale a deploy HML ou garantia S3.
 
-| Etapa | Entrega | Verificação esperada |
+| Etapa | Estado em 21/12/2026 | Evidência e limite |
 |---|---|---|
-| 1 Entregue neste incremento | Domínio alinhado aos modos/trechos, unidade de resultado e critérios de sucesso de D4 a D6 | Testes table-driven de entradas válidas/inválidas, limites estruturais e compatibilidade com PNG/JPEG; a grade temporal do executor permanece pendente para a etapa 4 |
-| 2 Entregue neste incremento | Caso de uso Go com quatro portas definidas pelo consumidor e sem adapters externos | Testes de ordem, contexto/cancelamento, erros por etapa, limpeza parcial, atribuições/recibos inválidos, resultado anterior e conclusão incerta |
-| 3 | Persistência/coordenação no serviço responsável, com operações idempotentes e recuperação | Testes de aquisição concorrente, expiração, renovação tardia, conclusão duplicada/conflitante e rejeição de tentativa antiga; sem transação aberta durante o processamento |
-| 4 | Adapters de extração, arquivo, armazenamento e coordenação, em PRs por integração, após os contratos e D9. Cliente de coordenação entregue isoladamente; demais adapters pendentes | Testes de contrato com fixture aprovada, origem fixada, extração/ZIP sem manter todo o resultado em memória e falhas entre upload e confirmação. O cliente de coordenação tem testes contra `httptest`, sem contraparte real nem autenticação |
-| 5 | Despacho durável, consumidor e ligação ao bootstrap, após a contraparte real, D7 e D8 | Injetar queda antes/depois da aquisição e da conclusão, redelivery, indisponibilidade, espera por tentativa vigente e recuperação conforme a política de ACK |
+| 1 Domínio | Implementada | Modos, seleção ordenada sem sobreposição, intervalos explícitos, PNG/JPEG e critérios de resultado; sem limites de produto inventados |
+| 2 Aplicação por portas | Implementada | Executor com testes isolados de contexto, ordem, cancelamento, limpeza, recibos e confirmação incerta |
+| 3 Persistência/coordenação | Implementada no serviço de mídia | PostgreSQL, outbox, cinco operações mTLS, recuperação no acquire, máximo explícito e rejeição de tentativa antiga; disponibilidade pública continua pendente |
+| 4 Adapters | FFmpeg/ZIP, coordenação HTTP e storage local implementados | Testes reais de vídeo e ZIP; S3, prova de referência remota imutável e limpeza de órfãos ainda pendentes |
+| 5 Despacho e composição | Implementada por habilitação explícita no perfil local | RabbitMQ real, supervisor de lease, ACK durável, quarentena e reconciliação; laboratórios host e kind usam mídia/PostgreSQL/broker reais e teardown obrigatório |
 
-O caso de uso da etapa 2 deverá receber o contexto e distinguir aquisição, produção do artefato e confirmação do resultado. As portas descrevem necessidades do fluxo, sem importar SDKs ou conceitos de broker no domínio. A forma exata dos contratos será revisada junto à etapa 3, antes de qualquer cliente de coordenação real.
+O laboratório coordenado no kind valida outbox → consumo → coordenação → ZIP → desfecho persistido, duplicata sem reprocessamento, quarentena, lease expirado, fencing e esgotamento de tentativas. Não implementa scheduler: o aviso permanece sem ACK até um desfecho, e uma nova aquisição recupera a interrupção. O processo encerra a sessão sem ACK quando não reconhece um desfecho; seu supervisor deve reiniciá-lo.
 
-A etapa 3 pertence ao serviço responsável. No repositório Spring existem o cadastro PostgreSQL e o despacho por outbox implementada no fluxo interno; aquisição, consulta, renovação, conclusão e falha existem como casos de uso internos com lease e PostgreSQL. O contrato HTTP completo, a verificação física do ZIP e os efeitos de disponibilidade/publicação permanecem pendentes. As etapas 2 e 4 podem usar simuladores para testes de contrato, mas a etapa 5 e a validação ponta a ponta exigem a contraparte real. Nenhum teste contra simulador comprova persistência, autenticação ou recuperação no serviço de produção.
-
-Dois cuidados atravessam as etapas: autenticação e limites de acesso das integrações devem ser detalhados antes de expô-las; logs e métricas não podem substituir persistência ou conceder autorização. A instrumentação futura preserva o prefixo `framoryx.app`, sem dependência de telemetria no domínio.
+As fontes atuais de operação são o [guia de consumo](../consumo-local.md), o [guia Kubernetes](../kubernetes-local.md), o [processamento real](../processamento-local.md) e a [ADR de consumo](../adrs/0001-consumo-supervisionado.md). A autenticação mTLS não deve ser inferida para outros serviços ou outras fronteiras. Logs e métricas não substituem persistência ou autorização; métricas customizadas preservam `framoryx.app`, sem dependência de telemetria no domínio.
 
 ## Critérios de validação da proposta
 
@@ -208,7 +208,7 @@ Dois cuidados atravessam as etapas: autenticação e limites de acesso das integ
 - Os modos de extração e critérios de sucesso são decididos antes de implementar suas regras; valores técnicos pendentes não são inventados.
 - A primeira implementação tem um recorte testável com dependências simuladas; o domínio permanece dependente somente da biblioteca padrão.
 
-A avaliação deve confirmar ou alterar as recomendações ainda pendentes da tabela de decisões. Os incrementos entregues não comprovam as garantias dos serviços remotos nem autorizam automaticamente todas as implementações futuras.
+A avaliação futura deve tratar os limites restantes: S3 e integridade remota, publicação do recurso de download, operação HML, dimensionamento e limpeza de órfãos. As provas locais reais não autorizam automaticamente essas implementações nem comprovam garantias de um ambiente de produção.
 
 
 ## Atualização D7/D8 — 20/12/2026
